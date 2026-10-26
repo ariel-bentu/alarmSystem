@@ -171,6 +171,13 @@ export function nextArmInstant(
  * When the window has an arm edge, the disarm is derived FORWARD from it, so
  * a Fri 23:00 -> 07:00 window disarms on Saturday with no wraparound flag.
  * When it does not, `disarmTime` resolves against `days`/`date` directly.
+ *
+ * A window whose arm time has ALREADY passed still owes its disarm. Deriving
+ * only from `armAt` (the NEXT arm) dropped it: disabling a 00:30 -> 06:30
+ * schedule at 00:30, arming by hand, and re-enabling at 00:35 set the next
+ * disarm to the following morning, so the house stayed armed past 06:30.
+ * Arm times repeat at most once a day, so the arm that opened the current
+ * window is the first one after `after - 24h`.
  */
 export function nextDisarmInstant(
   schedule: Schedule,
@@ -180,6 +187,20 @@ export function nextDisarmInstant(
 ): Date | null {
   if (!armAt) return nextInstantFor(schedule, schedule.disarmTime, tz, after);
 
+  const openedAt = nextArmInstant(
+    schedule,
+    tz,
+    new Date(after.getTime() - 86400000)
+  );
+  if (openedAt && openedAt.getTime() <= after.getTime()) {
+    const owed = disarmAfterArm(schedule, tz, openedAt);
+    if (owed.getTime() > after.getTime()) return owed;
+  }
+  return disarmAfterArm(schedule, tz, armAt);
+}
+
+/** The first `disarmTime` strictly after `armAt`. */
+function disarmAfterArm(schedule: Schedule, tz: string, armAt: Date): Date {
   const armDate = localDateStr(armAt, tz);
   const sameDay = zonedTimeToUtc(armDate, schedule.disarmTime, tz);
   if (sameDay.getTime() > armAt.getTime()) return sameDay;

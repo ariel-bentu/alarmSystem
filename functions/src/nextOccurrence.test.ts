@@ -103,6 +103,33 @@ describe("nextDisarmInstant", () => {
       .toBe("2026-01-16T15:00:00.000Z");
   });
 
+  it("keeps the owed disarm when re-enabled inside a window", () => {
+    // Re-enabled at 00:35 local after the 00:30 arm passed: the next arm is
+    // tomorrow, but this morning's 06:30 disarm is still owed.
+    const s = schedule({ armTime: "00:30", disarmTime: "06:30" });
+    const now = new Date("2026-10-25T22:35:00.000Z"); // Mon 00:35 local
+    const armAt = nextArmInstant(s, TZ, now);
+    expect(armAt?.toISOString()).toBe("2026-10-26T22:30:00.000Z");
+    expect(nextDisarmInstant(s, TZ, armAt, now)?.toISOString())
+      .toBe("2026-10-26T04:30:00.000Z"); // Mon 06:30 local
+  });
+
+  it("does not resurrect a disarm once its window has closed", () => {
+    const s = schedule({ armTime: "00:30", disarmTime: "06:30" });
+    const now = new Date("2026-10-26T04:30:05.000Z"); // just after 06:30
+    const armAt = nextArmInstant(s, TZ, now);
+    expect(nextDisarmInstant(s, TZ, armAt, now)?.toISOString())
+      .toBe("2026-10-27T04:30:00.000Z");
+  });
+
+  it("keeps a weekday window's owed disarm into Saturday", () => {
+    const s = schedule({ days: [1, 2, 3, 4, 5] }); // Mon-Fri 23:00 -> 07:00
+    const now = new Date("2026-01-17T00:00:00.000Z"); // Sat 02:00 local
+    const armAt = nextArmInstant(s, TZ, now); // Mon 23:00
+    expect(nextDisarmInstant(s, TZ, armAt, now)?.toISOString())
+      .toBe("2026-01-17T05:00:00.000Z"); // Sat 07:00 local
+  });
+
   it("resolves against days directly for an arm-less window", () => {
     const s = schedule({ armTime: null, disarmTime: "05:00" });
     const after = new Date("2026-01-15T10:00:00.000Z"); // 12:00 local
