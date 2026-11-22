@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { liveWindowStart, mergeEventPages } from "./eventPaging";
+import {
+  dayRange,
+  liveWindowStart,
+  loadedFloor,
+  mergeEventPages,
+} from "./eventPaging";
 
 // A minimal stand-in for AlarmEvent: mergeEventPages only ever reads `id` and
 // `timestamp`, so the table's other fields would be noise here.
@@ -160,5 +165,75 @@ describe("mergeEventPages", () => {
 
     expect(live.map((e) => e.id)).toEqual(["a", "c"]);
     expect(history.map((e) => e.id)).toEqual(["b"]);
+  });
+});
+
+describe("dayRange", () => {
+  it("is null when neither side is set", () => {
+    expect(dayRange("", "")).toBeNull();
+  });
+
+  it("spans local midnight of From to the midnight AFTER To", () => {
+    const r = dayRange("2026-10-26", "2026-11-17")!;
+    expect(r.start).toBe(new Date(2026, 9, 26).getTime());
+    expect(r.end).toBe(new Date(2026, 10, 18).getTime());
+  });
+
+  it("covers one whole day when From equals To", () => {
+    const r = dayRange("2026-11-17", "2026-11-17")!;
+    expect(r.end! - r.start!).toBe(new Date(2026, 10, 18).getTime() - new Date(2026, 10, 17).getTime());
+  });
+
+  it("leaves a missing side unbounded", () => {
+    expect(dayRange("2026-11-01", "")).toEqual({
+      start: new Date(2026, 10, 1).getTime(),
+      end: null,
+    });
+    expect(dayRange("", "2026-11-01")).toEqual({
+      start: null,
+      end: new Date(2026, 10, 2).getTime(),
+    });
+  });
+
+  it("swaps reversed inputs", () => {
+    expect(dayRange("2026-11-17", "2026-10-26")).toEqual(
+      dayRange("2026-10-26", "2026-11-17")
+    );
+  });
+
+  it("crosses a month boundary for the exclusive end", () => {
+    expect(dayRange("", "2026-10-31")!.end).toBe(new Date(2026, 10, 1).getTime());
+  });
+});
+
+describe("loadedFloor", () => {
+  const base = {
+    exhausted: false,
+    oldestHistoryMs: null,
+    liveStart: 1000,
+    rangeStart: null,
+  };
+
+  it("is the live window's start before any page loads", () => {
+    expect(loadedFloor(base)).toBe(1000);
+  });
+
+  it("is the oldest paged-in event once history loads", () => {
+    // The regression: a snapshot older than this used to render as an orphan.
+    expect(loadedFloor({ ...base, oldestHistoryMs: 500 })).toBe(500);
+  });
+
+  it("admits everything once the collection is exhausted", () => {
+    expect(loadedFloor({ ...base, oldestHistoryMs: 500, exhausted: true })).toBe(-Infinity);
+  });
+
+  it("admits nothing under a filter before its first page lands", () => {
+    expect(loadedFloor({ ...base, liveStart: null, rangeStart: 200 })).toBe(Infinity);
+  });
+
+  it("stops at the filter's start when the filter is exhausted", () => {
+    expect(
+      loadedFloor({ ...base, liveStart: null, rangeStart: 200, exhausted: true })
+    ).toBe(200);
   });
 });

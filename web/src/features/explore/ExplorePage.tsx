@@ -1,6 +1,6 @@
 // Explore page: unified event timeline, live for today+yesterday and paged
-// backwards from there.
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+// backwards from there — or, with a date filter set, paged within that range.
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getDocs,
   onSnapshot,
@@ -20,7 +20,12 @@ import {
   normalizeCameraNames,
   type CameraNames,
 } from "./cameraNames";
-import { liveWindowStart, mergeEventPages } from "./eventPaging";
+import {
+  dayRange,
+  liveWindowStart,
+  loadedFloor,
+  mergeEventPages,
+} from "./eventPaging";
 import { findOrphanTimeline } from "./timelineJoin";
 import { eventSubject } from "./eventSubject";
 import { snapshotSummary } from "./snapshotThumb";
@@ -90,6 +95,13 @@ export default function ExplorePage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [exhausted, setExhausted] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+
+  // Date filter: raw <input type="date"> values. With either set, the page
+  // shows ONLY paged results inside the range and the live layer is hidden —
+  // a filter pointed at last month should not have today's rows mixed in.
+  const [fromDay, setFromDay] = useState("");
+  const [toDay, setToDay] = useState("");
+  const range = useMemo(() => dayRange(fromDay, toDay), [fromDay, toDay]);
 
   // Camera snapshots + AI verdict live on a SEPARATE collection
   // (projects/{id}/timeline, doc id `{rfId}_{ts}`) written by
@@ -209,15 +221,28 @@ export default function ExplorePage() {
     }
   };
 
-  /** Fetch the next page of history. Returns false once the end is reached. */
+  /** Fetch the next page of history. Returns false once the end is reached.
+   *  Unfiltered, history is everything before the live window; filtered, it
+   *  is the range itself (including today, which the live layer then isn't
+   *  showing). */
   const loadPage = useCallback(async (): Promise<boolean> => {
     if (!projectId) return false;
 
     const mine = generation.current;
     const after = cursor.current;
+    const bounds = range
+      ? [
+          ...(range.start !== null
+            ? [where("timestamp", ">=", Timestamp.fromMillis(range.start))]
+            : []),
+          ...(range.end !== null
+            ? [where("timestamp", "<", Timestamp.fromMillis(range.end))]
+            : []),
+        ]
+      : [where("timestamp", "<", boundary.current)];
     const q = query(
       eventsCol(projectId),
-      where("timestamp", "<", boundary.current),
+      ...bounds,
       orderBy("timestamp", "desc"),
       ...(after ? [startAfter(after)] : []),
       limit(PAGE_SIZE)
@@ -237,7 +262,21 @@ export default function ExplorePage() {
     const more = snap.docs.length === PAGE_SIZE;
     if (!more) setExhausted(true);
     return more;
-  }, [projectId]);
+  }, [projectId, range]);
+
+  // A filter change (set, edited or cleared) restarts history from scratch:
+  // the cursor points into the previous query and cannot continue another.
+  // A filtered view has nothing else to show, so its first page loads at
+  // once; unfiltered, the live layer is on screen and paging stays manual.
+  useEffect(() => {
+    generation.current += 1;
+    cursor.current = null;
+    setHistory([]);
+    setExhausted(false);
+    if (!range) return;
+    setLoadingMore(true);
+    void loadPage().finally(() => setLoadingMore(false));
+  }, [range, loadPage]);
 
   const loadMore = useCallback(async () => {
     setLoadingMore(true);
@@ -265,7 +304,19 @@ export default function ExplorePage() {
     return () => clearInterval(id);
   }, []);
 
-  const events = mergeEventPages(live, history);
+  const events = range ? mergeEventPages([], history) : mergeEventPages(live, history);
+
+  // Only snapshots inside the span of events actually loaded can be judged
+  // orphans — older ones just have their event row on a page not fetched yet.
+  const floor = loadedFloor({
+    exhausted,
+    oldestHistoryMs: history.length
+      ? history[history.length - 1].timestamp.toMillis()
+      : null,
+    liveStart: range ? null : boundary.current.toMillis(),
+    rangeStart: range?.start ?? null,
+  });
+  const ceiling = range?.end ?? Infinity;
 
   // Timeline entries with no matching event row are manual captures
   // (rfId="MANUAL") or orphans — surface them as standalone rows so manual
@@ -278,7 +329,8 @@ export default function ExplorePage() {
   const orphanTimeline = findOrphanTimeline(
     Array.from(timelineById.values())
       .filter((tl) => tl.timestamp)
-      .map((tl) => ({ ...tl, ms: tl.timestamp!.toMillis() })),
+      .map((tl) => ({ ...tl, ms: tl.timestamp!.toMillis() }))
+      .filter((tl) => tl.ms >= floor && tl.ms < ceiling),
     events.map((ev) => ({ rfId: ev.rfId, ms: ev.timestamp.toMillis() }))
   );
 
@@ -313,10 +365,50 @@ export default function ExplorePage() {
       <h1 className="sr-only">{t("explore.title")}</h1>
 
       <div className="card">
-        {loading ? (
+        <div
+          className="row"
+          style={{ gap: "var(--sp-2)", marginBlockEnd: "var(--sp-4)", flexWrap: "wrap" }}
+        >
+          <label className="row" style={{ gap: "var(--sp-2)" }}>
+            <span>{t("explore.filterFrom")}</span>
+            <input
+              type="date"
+              className="input"
+              value={fromDay}
+              max={toDay || undefined}
+              onChange={(e) => setFromDay(e.target.value)}
+            />
+          </label>
+          <label className="row" style={{ gap: "var(--sp-2)" }}>
+            <span>{t("explore.filterTo")}</span>
+            <input
+              type="date"
+              className="input"
+              value={toDay}
+              min={fromDay || undefined}
+              onChange={(e) => setToDay(e.target.value)}
+            />
+          </label>
+          {range && (
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              onClick={() => {
+                setFromDay("");
+                setToDay("");
+              }}
+            >
+              {t("explore.filterClear")}
+            </button>
+          )}
+        </div>
+
+        {loading || (range && loadingMore && rows.length === 0) ? (
           <p>{t("explore.loading")}</p>
         ) : rows.length === 0 ? (
-          <p className="muted">{t("explore.noEvents")}</p>
+          <p className="muted">
+            {t(range ? "explore.noEventsInRange" : "explore.noEvents")}
+          </p>
         ) : (
           <div className="table-wrap">
             <table className="table">

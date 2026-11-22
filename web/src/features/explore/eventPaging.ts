@@ -44,3 +44,59 @@ export function mergeEventPages<T extends PageableEvent>(
     (a, b) => b.timestamp.toMillis() - a.timestamp.toMillis()
   );
 }
+
+/** A date filter as epoch-ms bounds: `start` inclusive, `end` exclusive. Null
+ *  on either side means unbounded on that side. */
+export interface DayRange {
+  start: number | null;
+  end: number | null;
+}
+
+/** Local midnight at the start of a `YYYY-MM-DD` day (an <input type="date">
+ *  value), plus `addDays`. Built from parts, never `new Date("YYYY-MM-DD")`,
+ *  which parses as UTC midnight and lands on the wrong day east of Greenwich. */
+function localMidnight(day: string, addDays = 0): number {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d + addDays).getTime();
+}
+
+/**
+ * Convert the filter's From/To inputs into query bounds, or null when neither
+ * is set. Both days are inclusive, so `end` is the midnight AFTER `to`.
+ * Reversed inputs are swapped rather than producing an empty range.
+ */
+export function dayRange(from: string, to: string): DayRange | null {
+  if (!from && !to) return null;
+  const [lo, hi] = from && to && from > to ? [to, from] : [from, to];
+  return {
+    start: lo ? localMidnight(lo) : null,
+    end: hi ? localMidnight(hi, 1) : null,
+  };
+}
+
+/**
+ * The oldest instant whose events are all loaded: a timeline (snapshot) doc
+ * older than this has its event row simply not fetched YET.
+ *
+ * Timeline docs are listened to as one whole collection, but events arrive a
+ * page at a time. Counting an older snapshot as an orphan rendered it as a
+ * standalone "manual capture" under its own old day, so the table appeared to
+ * jump from the last loaded day straight to the newest old snapshot (seen
+ * 2026-11-22: 17.11 → 26.10, with every day between present in Firestore).
+ */
+export function loadedFloor(opts: {
+  /** No older page remains. */
+  exhausted: boolean;
+  /** Timestamp of the oldest paged-in event, or null if none is loaded. */
+  oldestHistoryMs: number | null;
+  /** The live listener's lower bound, or null when it is not displayed
+   *  (a date filter is active). */
+  liveStart: number | null;
+  /** The filter's lower bound, if any. */
+  rangeStart: number | null;
+}): number {
+  if (opts.exhausted) return opts.rangeStart ?? -Infinity;
+  if (opts.oldestHistoryMs !== null) return opts.oldestHistoryMs;
+  // Nothing paged in yet: only the live window, if shown, is complete.
+  return opts.liveStart ?? Infinity;
+}
