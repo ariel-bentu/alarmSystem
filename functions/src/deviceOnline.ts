@@ -20,6 +20,27 @@ export const OFFLINE_THRESHOLD_ARMED_MS = 5 * 60 * 1000;
  */
 export const OFFLINE_THRESHOLD_DISARMED_MS = 2 * 60 * 60 * 1000;
 
+/**
+ * Silence that makes an ARM COMMAND a warning rather than a notice. Short on
+ * purpose: the device heartbeats every 10s, and the regular liveness check
+ * cannot cover this case — an offline device never echoes the arm, so
+ * state/armed stays false and that check keeps waiting out the 2h disarmed
+ * threshold. On 2026-11-19 the schedule "armed" a device that was stuck in
+ * its setup portal, three nights running, with only a silent notice each time.
+ */
+export const ARM_OFFLINE_THRESHOLD_MS = 2 * 60 * 1000;
+
+/**
+ * Whether an arm command just went to a device that is not listening. A
+ * device that has never reported counts as offline: unlike the liveness
+ * check (which must not fire on a new install), this runs only when someone
+ * explicitly arms, and an arm nothing will act on is worth saying so.
+ */
+export function isOfflineAtArm(lastSeenMs: number | null, nowMs: number): boolean {
+  if (lastSeenMs === null) return true;
+  return nowMs - lastSeenMs > ARM_OFFLINE_THRESHOLD_MS;
+}
+
 export function offlineThresholdMs(armed: boolean): number {
   return armed ? OFFLINE_THRESHOLD_ARMED_MS : OFFLINE_THRESHOLD_DISARMED_MS;
 }

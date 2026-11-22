@@ -31,6 +31,12 @@ const unsigned long kWifiConnectTimeoutMs = 15000;
 ProvisionStore provisionStore;
 ProvisioningPortal portal;
 bool portalActive = false;
+// Set when the portal opened only because the saved WiFi did not answer at
+// boot, NOT when the BOOT button forced it — retrying the old credentials
+// then would yank someone out of the portal mid re-provision.
+bool portalRetryStoredWifi = false;
+unsigned long portalRetryLastMs = 0;
+const unsigned long kPortalWifiRetryMs = 2UL * 60UL * 1000UL;
 
 // Pin map. The two targets share no numbering, so keep them apart.
 //
@@ -1108,8 +1114,28 @@ void enterPortalMode() {
   Serial.println("Portal mode active — waiting for setup submission");
 }
 
-void onNormalOperation() {
-  Serial.println("Entering normal operation");
+void onNormalOperation();
+
+// WiFi is up: close the portal and start whatever of normal operation is not
+// running yet. Restores auto-reconnect, which portal.start() turned off, so
+// superviseWifi() is back in charge of the link.
+void leavePortal() {
+  portal.stop();
+  portalActive = false;
+  portalRetryStoredWifi = false;
+  WiFi.setAutoReconnect(true);
+  onNormalOperation();
+}
+
+// The alarm half of normal operation: everything that protects the premises
+// and needs no network — EEPROM arm state + config, the CC1101, the siren.
+// Split from the network half so a device stuck behind a missing router can
+// run the alarm while the setup portal is up (see setup()). Idempotent.
+bool alarmStarted = false;
+void startAlarm() {
+  if (alarmStarted) return;
+  alarmStarted = true;
+  Serial.println("Starting alarm");
 
   // Configure the cloud client but do NOT mint here — loop() does it.
   // The mint must run on the cont (sketch) stack, where BearSSL's
@@ -1173,6 +1199,14 @@ void onNormalOperation() {
   // were all ruled out as causes of the mint crash investigated in this
   // codebase's history), but deferring still slightly reduces startup
   // work before the first mint try.
+}
+
+// Full normal operation: the alarm (if the portal has not already started
+// it) plus the network half. The local web server is here, not in
+// startAlarm(), because it and the portal both listen on port 80.
+void onNormalOperation() {
+  Serial.println("Entering normal operation");
+  startAlarm();
 
   if (localWebEnabled) {
     // mDNS start is deferred — see startMdnsIfNeeded()'s comment above.
@@ -1349,6 +1383,19 @@ void setup() {
     return;
   }
 
+  // Provisioned but the router did not answer: open the portal (the
+  // credentials may be wrong) but RUN THE ALARM behind it and keep retrying
+  // the saved WiFi, so a router that is merely slow or down recovers by
+  // itself — see loop(). Before 2026-11-22 the portal was a dead end here:
+  // no RF decode, no rules, no siren, no retry. A grid outage took the
+  // router down on 2026-11-19, the device booted before it was back (or hit
+  // its 2h WiFi-down reboot mid-outage), and sat in the portal with the
+  // alarm fully dead until power-cycled ~57h later.
+  if (provisionStore.isConfigured()) {
+    startAlarm();
+    portalRetryStoredWifi = true;
+    portalRetryLastMs = millis();
+  }
   enterPortalMode();
 }
 
@@ -1373,14 +1420,29 @@ void loop() {
       provisionStore.save(ssid, password, endpoint, databaseUrl, apiKey);
 
       if (connectToWifi(ssid, password, kWifiConnectTimeoutMs)) {
-        portal.stop();
-        portalActive = false;
-        onNormalOperation();
+        leavePortal();
       } else {
         portal.showError();
       }
+    } else if (portalRetryStoredWifi) {
+      if (WiFi.status() == WL_CONNECTED) {
+        Serial.printf("[portal] saved WiFi is back (IP %s) — leaving portal\n",
+                      WiFi.localIP().toString().c_str());
+        leavePortal();
+      } else if (millis() - portalRetryLastMs >= kPortalWifiRetryMs) {
+        // Non-blocking on purpose: the alarm runs below, and connectToWifi()'s
+        // ~20s of waiting and scanning would blind RF decode every 2 min.
+        // The result is picked up by the WL_CONNECTED check above. A failed
+        // attempt stops by itself — the portal turned auto-reconnect off — so
+        // the AP is only pulled off-channel briefly.
+        Serial.println("[portal] retrying saved WiFi");
+        WiFi.begin(provisionStore.ssid().c_str(),
+                   provisionStore.password().c_str());
+        portalRetryLastMs = millis();
+      }
     }
-    return;
+    // Unprovisioned (or BOOT-forced): nothing to protect yet, portal only.
+    if (portalActive && !alarmStarted) return;
   }
 
   unsigned long now = millis();
@@ -1441,7 +1503,7 @@ void loop() {
   bool cloudSettled = cloudClient.isReady() ||
                        millis() - normalOperationStartMs > kDnsUsersStartFallbackMs;
 
-  if (localWebEnabled && !mdnsStarted && cloudSettled) {
+  if (localWebEnabled && !portalActive && !mdnsStarted && cloudSettled) {
     startMdnsIfNeeded();
   }
   if (!ntpStarted && cloudSettled) {
@@ -1657,7 +1719,9 @@ void loop() {
 
   handleOta(now);
 
-  if (localWebEnabled) {
+  // Not while the portal is up: it owns port 80, and onNormalOperation()
+  // starts this server only once the portal closes.
+  if (localWebEnabled && !portalActive) {
     if (mdnsStarted) platformMdnsUpdate();
     localWebServer.setStatus(armed, siren.isActive());
     localWebServer.handle();

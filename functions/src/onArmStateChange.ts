@@ -9,8 +9,13 @@ import { onValueWritten } from "firebase-functions/v2/database";
 import { Timestamp } from "firebase-admin/firestore";
 import { db, rtdb } from "./admin";
 import { Project, AlarmEvent, Profile, ArmSource } from "./types";
-import { formatArmState, armSourceLabel } from "./telegram";
+import {
+  formatArmState,
+  formatArmedWhileOffline,
+  armSourceLabel,
+} from "./telegram";
 import { notify } from "./notify";
+import { formatSilence, isOfflineAtArm } from "./deviceOnline";
 
 export const onArmStateChange = onValueWritten(
   { ref: "/{projectId}/commands/armed", region: "europe-west1" },
@@ -83,6 +88,26 @@ export const onArmStateChange = onValueWritten(
     const projectDoc = await db.doc(`projects/${projectId}`).get();
     if (!projectDoc.exists) return;
     const project = { id: projectDoc.id, ...projectDoc.data() } as Project;
+
+    // Arming a device that is not heartbeating sends a loud warning INSTEAD
+    // of the notice, not as well: one message saying "armed, but not
+    // really" beats a silent "armed" followed by a correction.
+    const nowMs = Date.now();
+    const lastSeenMs = project.device?.lastSeen?.toMillis() ?? null;
+    if (armed && isOfflineAtArm(lastSeenMs, nowMs)) {
+      await notify(projectId, project, {
+        text: formatArmedWhileOffline(
+          armSourceLabel(armSource),
+          profileName,
+          lastSeenMs === null ? null : formatSilence(nowMs - lastSeenMs)
+        ),
+        // loud, not alarm: nothing is breaking in, and P2 would repeat until
+        // acknowledged at 00:30 for a fault that cannot be fixed from bed.
+        severity: "loud",
+        title: "Armed while offline",
+      });
+      return;
+    }
 
     await notify(projectId, project, {
       // The source, not a hardcoded "Device": a scheduled arm read "Device

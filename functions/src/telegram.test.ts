@@ -10,6 +10,7 @@ import {
   formatDeadSensor,
   formatStaleBattery,
   formatDeviceOffline,
+  formatArmedWhileOffline,
   formatDeviceBackOnline,
   formatStatus,
   StatusInfo,
@@ -130,6 +131,20 @@ describe("telegram formatters", () => {
       const msg = formatStaleBattery("Kitchen", 12);
       expect(msg).toContain("🔋");
       expect(msg).not.toContain("🚨");
+    });
+  });
+
+  describe("formatArmedWhileOffline", () => {
+    it("names the source, profile and silence", () => {
+      expect(formatArmedWhileOffline("Schedule", "Night", "2d 9h")).toBe(
+        "⚠️ Schedule armed — Night, but the alarm device is OFFLINE (no heartbeat for 2d 9h). The house is NOT protected."
+      );
+    });
+
+    it("omits a missing profile and says when it never reported", () => {
+      expect(formatArmedWhileOffline("App", undefined, null)).toBe(
+        "⚠️ App armed, but the alarm device is OFFLINE (it has never reported). The house is NOT protected."
+      );
     });
   });
 

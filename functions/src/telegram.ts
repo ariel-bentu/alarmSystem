@@ -185,6 +185,20 @@ export function formatDeviceOffline(silence: string, armed: boolean): string {
   return `📵 Alarm device offline${state} — no heartbeat for ${silence}`;
 }
 
+// Replaces formatArmState's notice when the arm went to a device that is not
+// listening: the command sits in RTDB, nothing acts on it, and the house is
+// unwatched while the owner believes it is armed. `silence` is pre-humanised,
+// null when the device has never reported.
+export function formatArmedWhileOffline(
+  source: string,
+  profileName: string | undefined,
+  silence: string | null
+): string {
+  const what = profileName ? `${source} armed — ${profileName}` : `${source} armed`;
+  const since = silence ? `no heartbeat for ${silence}` : "it has never reported";
+  return `⚠️ ${what}, but the alarm device is OFFLINE (${since}). The house is NOT protected.`;
+}
+
 export function formatDeviceBackOnline(silence: string): string {
   return `✅ Alarm device back online — was offline for ${silence}`;
 }

@@ -406,6 +406,23 @@ also syncs the non-secret `pushoverConfigured` mirror that the status badge
 and `set:notifyKey` share, and it requires BOTH halves, since Pushover sends
 nothing with one.
 
+**Portal no longer a dead end + armed-while-offline warning (2026-11-22).**
+A grid outage on 2026-11-19 left the device **powered but fully dead for
+~57h**: a provisioned device whose boot-time WiFi connect timed out fell into
+the setup portal, where `loop()` served only the portal — no RF, no rules,
+no siren, no WiFi retry. Now `startAlarm()` (EEPROM, CC1101, siren) runs
+BEFORE the portal opens for a provisioned device, `loop()` falls through to
+the alarm code while the portal serves, and the saved WiFi is retried every
+2 min with a **non-blocking** `WiFi.begin()` (the blocking `connectToWifi()`
+would blind RF ~20s each time). The local web server stays off while the
+portal is up — both bind port 80. BOOT-forced or unprovisioned portals are
+unchanged. Separately, `onArmStateChange` sends a **loud** warning instead
+of the arm notice when `device.lastSeen` is >2 min old
+(`ARM_OFFLINE_THRESHOLD_MS`) — the liveness check cannot see this case,
+since an offline device never echoes `state/armed` and it waits out the 2h
+disarmed threshold. Neither verified on hardware yet: unplug the router,
+power-cycle, trigger a sensor while armed.
+
 **Over-the-air firmware updates (2026-10-08) — DEPLOYED and VERIFIED ON
 HARDWARE.** First real install 2026-10-08: `…0619-bd73d51-dirty` →
 `2026.10.08-0623-e6718bb` from the web card — download ~10s, restart

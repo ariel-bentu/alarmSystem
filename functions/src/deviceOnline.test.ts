@@ -3,6 +3,8 @@ import {
   decideOfflineAction,
   offlineThresholdMs,
   formatSilence,
+  isOfflineAtArm,
+  ARM_OFFLINE_THRESHOLD_MS,
   OFFLINE_THRESHOLD_ARMED_MS,
   OFFLINE_THRESHOLD_DISARMED_MS,
 } from "./deviceOnline";
@@ -129,5 +131,30 @@ describe("formatSilence", () => {
     // The real incident was ~28h; "1680m" would be useless at a glance.
     expect(formatSilence(28 * 60 * 60_000)).toBe("1d 4h");
     expect(formatSilence(48 * 60 * 60_000)).toBe("2d");
+  });
+});
+
+describe("isOfflineAtArm", () => {
+  it("is online with a recent heartbeat", () => {
+    expect(isOfflineAtArm(NOW - 10_000, NOW)).toBe(false);
+  });
+
+  it("is online exactly at the threshold", () => {
+    expect(isOfflineAtArm(NOW - ARM_OFFLINE_THRESHOLD_MS, NOW)).toBe(false);
+  });
+
+  it("is offline past the threshold", () => {
+    expect(isOfflineAtArm(NOW - ARM_OFFLINE_THRESHOLD_MS - 1, NOW)).toBe(true);
+  });
+
+  it("warns well before the armed liveness threshold would", () => {
+    // The regression: the scheduled arm reached a dead device and nothing
+    // louder than a notice was sent. The liveness check cannot cover it (the
+    // device never echoes the arm), so this threshold must be the shorter one.
+    expect(ARM_OFFLINE_THRESHOLD_MS).toBeLessThan(OFFLINE_THRESHOLD_ARMED_MS);
+  });
+
+  it("treats a device that never reported as offline", () => {
+    expect(isOfflineAtArm(null, NOW)).toBe(true);
   });
 });
