@@ -21,6 +21,7 @@ import {
   shouldSuppressDeviceArmNotification,
   armEventSourceLabel,
   parseArmSource,
+  DEVICE_SYNC_VIA,
 } from "./deviceArmNotify";
 
 export const onDeviceArmStateChange = onValueWritten(
@@ -70,6 +71,9 @@ export const onDeviceArmStateChange = onValueWritten(
         for (const doc of profilesSnap.docs) {
           batch.update(doc.ref, { isActiveOnDevice: false });
         }
+        // Stamped BEFORE commands/armed so onArmStateChange knows this is a
+        // mirror it must not report a second time (see isDeviceSync).
+        await rtdb.ref(`${projectId}/commands/armed_via`).set(DEVICE_SYNC_VIA);
         await Promise.all([
           batch.commit(),
           rtdb.ref(`${projectId}/commands/armed`).set(false),
@@ -84,6 +88,8 @@ export const onDeviceArmStateChange = onValueWritten(
         const profileId = profileIdSnap.exists()
           ? String(profileIdSnap.val())
           : null;
+        // Stamped first, for the same reason as the disarm branch above.
+        await rtdb.ref(`${projectId}/commands/armed_via`).set(DEVICE_SYNC_VIA);
         const writes: Promise<unknown>[] = [
           rtdb.ref(`${projectId}/commands/armed`).set(true),
         ];

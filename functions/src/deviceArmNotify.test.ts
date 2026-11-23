@@ -3,6 +3,8 @@ import {
   shouldSuppressDeviceArmNotification,
   armEventSourceLabel,
   parseArmSource,
+  isDeviceSync,
+  DEVICE_SYNC_VIA,
 } from "./deviceArmNotify";
 
 describe("shouldSuppressDeviceArmNotification", () => {
@@ -86,5 +88,20 @@ describe("parseArmSource", () => {
 
   it("treats an unrecognised source as cloud", () => {
     expect(parseArmSource("something-else")).toEqual({ kind: "cloud" });
+  });
+});
+
+describe("isDeviceSync", () => {
+  it("is true only for onDeviceArmStateChange's own stamp", () => {
+    expect(isDeviceSync(DEVICE_SYNC_VIA)).toBe(true);
+  });
+
+  it("treats every intent writer as a fresh action to report", () => {
+    // The 2026-11-22 silent 00:30 arm: the schedule's write must be reported
+    // even though the device has already echoed state/armed by then.
+    expect(isDeviceSync("schedule")).toBe(false);
+    expect(isDeviceSync("app")).toBe(false);
+    expect(isDeviceSync("telegram")).toBe(false);
+    expect(isDeviceSync(null)).toBe(false);
   });
 });

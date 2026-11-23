@@ -4,6 +4,30 @@
 // mintDeviceToken.ts and alarmLogic.ts / onAlarm.ts.
 
 /**
+ * commands/armed_via value onDeviceArmStateChange stamps before it writes
+ * commands/armed to mirror a device-originated (remote/local) change.
+ */
+export const DEVICE_SYNC_VIA = "device";
+
+/**
+ * Whether a commands/armed write is onDeviceArmStateChange mirroring a
+ * device-originated change, which it has already reported — as opposed to
+ * a fresh intent from the app, schedule or Telegram, each of which stamps
+ * its own armed_via first.
+ *
+ * Decided from the writer's stamp, NOT by comparing against state/armed.
+ * That comparison raced: the device polls every ~5s, a cold-started
+ * onArmStateChange takes ~3s to read state/armed, and by then the device had
+ * already echoed the new value. The write then looked like a sync, while
+ * onDeviceArmStateChange saw commands === state and took it for a cloud
+ * echo, so NEITHER reported it. Scheduled 00:30 arms (always a cold start)
+ * went silent on roughly one night in four.
+ */
+export function isDeviceSync(armedVia: string | null): boolean {
+  return armedVia === DEVICE_SYNC_VIA;
+}
+
+/**
  * A cloud-initiated arm/disarm writes commands/armed first; the device then
  * echoes the SAME value to state/armed, which would double-notify. When the
  * two already agree the change was cloud-initiated and onArmStateChange has

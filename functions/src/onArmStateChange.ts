@@ -16,6 +16,7 @@ import {
 } from "./telegram";
 import { notify } from "./notify";
 import { formatSilence, isOfflineAtArm } from "./deviceOnline";
+import { isDeviceSync } from "./deviceArmNotify";
 
 export const onArmStateChange = onValueWritten(
   { ref: "/{projectId}/commands/armed", region: "europe-west1" },
@@ -29,13 +30,14 @@ export const onArmStateChange = onValueWritten(
     const projectId = event.params.projectId;
     const armed = after === true;
 
-    // If state/armed already matches, this write is a sync from
-    // onDeviceArmStateChange (remote arm/disarm restoring consistency), not a
-    // fresh user action. Skip timeline + notify to avoid duplicating the
-    // entry that onDeviceArmStateChange already wrote.
-    const stateSnap = await rtdb.ref(`${projectId}/state/armed`).get();
-    const stateArmed = stateSnap.exists() ? stateSnap.val() === true : false;
-    if (stateArmed === armed) return;
+    // A sync from onDeviceArmStateChange (remote/local arm restoring
+    // consistency) is not a fresh action, and that function already wrote
+    // its timeline entry. Identified by the writer's armed_via stamp — NOT
+    // by comparing with state/armed, which raced the device's echo and
+    // silently dropped scheduled arms (see isDeviceSync).
+    const viaSnap = await rtdb.ref(`${projectId}/commands/armed_via`).get();
+    const via = viaSnap.exists() ? String(viaSnap.val()) : null;
+    if (isDeviceSync(via)) return;
 
     // Name the profile that is active on the device, when armed. Resolved
     // BEFORE the event write and regardless of channel config: the timeline
@@ -62,8 +64,6 @@ export const onArmStateChange = onValueWritten(
     // armed_via first. Defaulting to "app" covers a writer that has not been
     // updated: the web app is the overwhelmingly common source, and the point
     // is that the row no longer claims a REMOTE was used.
-    const viaSnap = await rtdb.ref(`${projectId}/commands/armed_via`).get();
-    const via = viaSnap.exists() ? String(viaSnap.val()) : null;
     const armSource: ArmSource =
       via === "schedule" || via === "telegram" || via === "app" ? via : "app";
 
