@@ -12,6 +12,7 @@ import { applicableRules } from "./alwaysRules";
 import { keruiEventOf, nibbleOf, familyIdOf } from "./keruiEvent";
 import { sensorFamilyId } from "./sensorFamily";
 import { classifyEvent, eventFromReport } from "./sensorEventPolicy";
+import { recordBatteryLowDay } from "./batteryLowConfirm";
 
 export const onSensorEvent = onValueCreated(
   { ref: "/{projectId}/events/{rfId}/{timestamp}", region: "europe-west1" },
@@ -114,30 +115,53 @@ export const onSensorEvent = onValueCreated(
     if (data.battery_low) updates.batteryStatus = "low";
     if (!sensor.familyId && family !== null) updates.familyId = family;
 
-    // A normal trigger means the condition that caused a once-only alert is
-    // over: the sensor is dry again, or its battery was replaced. Clearing
-    // the markers here is what makes "once" mean ONCE PER CONDITION rather
-    // than once ever — the same shape deadAlertSentAt already uses.
+    // A normal trigger means the water condition is over: the sensor is dry
+    // again. Clearing the marker here is what makes "once" mean ONCE PER
+    // CONDITION rather than once ever — the same shape deadAlertSentAt uses.
+    //
+    // The BATTERY marker is deliberately NOT cleared here any more. A trigger
+    // does not mean the battery was replaced — a low battery keeps sending
+    // triggers — and clearing it made every stray 0xF a fresh alert. Only
+    // recording a replacement in the web UI clears it (SensorsTab).
     if (keruiEvent === "trigger" || keruiEvent === "unknown") {
-      if (!data.battery_low) updates.batteryAlertSentAt = null;
       updates.waterAlertSentAt = null;
     }
+
+    // (d) Project config — needed for the timezone that battery_low
+    // confirmation counts days in, as well as for notification.
+    const projectDoc = await db.doc(`projects/${projectId}`).get();
+    const project = projectDoc.exists
+      ? ({ id: projectDoc.id, ...projectDoc.data() } as Project)
+      : null;
+
+    // A reported battery_low alerts only once confirmed across several days
+    // (batteryLowConfirm.ts); a single 0xF has proven to be noise. Applies to
+    // the flag path too, so both routes share one marker and one rule.
+    let confirmed = true;
+    if (eventType === "battery_low") {
+      const r = recordBatteryLowDay({
+        days: sensor.batteryLowDays,
+        nowMs: timestamp,
+        batteryChangedAtMs: sensor.batteryChangedAt?.toMillis() ?? null,
+        timeZone: project?.timezone || "Asia/Jerusalem",
+      });
+      updates.batteryLowDays = r.days;
+      confirmed = r.confirmed;
+    }
+    const onceMarker =
+      eventType === "battery_low" ? "batteryAlertSentAt" : policy.onceMarker;
 
     // Whether a once-only alert has already been sent for this condition.
     // Read BEFORE the update, or the write below would clear the very marker
     // being tested and every packet would notify.
-    const alreadyAlerted =
-      policy.onceMarker !== null && sensor[policy.onceMarker] != null;
-    if (policy.onceMarker !== null && !alreadyAlerted) {
-      updates[policy.onceMarker] = Timestamp.fromMillis(timestamp);
+    const alreadyAlerted = onceMarker !== null && sensor[onceMarker] != null;
+    if (onceMarker !== null && !alreadyAlerted && confirmed) {
+      updates[onceMarker] = Timestamp.fromMillis(timestamp);
     }
 
     await sensorDoc.ref.update(updates);
 
-    // (d) Get project for notification config
-    const projectDoc = await db.doc(`projects/${projectId}`).get();
-    if (!projectDoc.exists) return;
-    const project = { id: projectDoc.id, ...projectDoc.data() } as Project;
+    if (!project) return;
 
     // Send an alert, only if enabled for this project. Safety events
     // (tamper, water, battery-low) always notify regardless of the toggle:
@@ -152,6 +176,7 @@ export const onSensorEvent = onValueCreated(
     if (
       policy.notify &&
       !alreadyAlerted &&
+      confirmed &&
       (project.notifyEverySensorTrigger !== false || alwaysNotify)
     ) {
       await notify(projectId, project, {

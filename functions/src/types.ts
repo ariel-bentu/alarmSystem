@@ -170,11 +170,17 @@ export interface Sensor {
   // the same alert every noon until the battery was replaced.
   //
   // ALSO the once-marker for a sensor-REPORTED battery_low event (Kerui
-  // nibble 0xF), cleared by onSensorEvent on the next normal trigger.
+  // nibble 0xF). Cleared ONLY by recording a battery replacement — no longer
+  // by the next normal trigger, which made every stray 0xF a fresh alert
+  // (and re-armed the stale-battery alert at every noon).
   // Deliberately ONE field, not two: both mean "the user has already been
   // told this battery needs attention", and a second field would let the same
   // sensor send two different battery alerts for the same battery.
   batteryAlertSentAt?: Timestamp | null;
+  // Local days ("YYYY-MM-DD") on which this sensor reported battery_low,
+  // pruned to the confirmation window. A reported battery_low alerts only
+  // once it spans enough distinct days — see batteryLowConfirm.ts.
+  batteryLowDays?: string[];
   // Set when a water alert (Kerui nibble 0x5) fires, cleared when the sensor
   // next reports a normal trigger. "Once" means once per CONDITION, not once
   // ever — without the marker a leaking sensor would alert on every

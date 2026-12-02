@@ -88,8 +88,13 @@ entirely and each behaves one deliberate way:
 | `close` | no | no | no — timeline only |
 
 "Once per condition" means a marker on the sensor doc (`waterAlertSentAt`,
-`batteryAlertSentAt`) that the next normal trigger clears, the same shape
-`deadAlertSentAt` uses. Tamper sirens while disarmed because that is the
+`batteryAlertSentAt`). The next normal trigger clears the water marker, the
+same shape `deadAlertSentAt` uses. **The battery marker is cleared only by
+recording a battery replacement**, and a reported `battery_low` alerts only
+after showing up on 3 distinct days within 7 (`batteryLowConfirm.ts`,
+2026-12-02). A single `0xF` is noise: תנועה מרפסת sent `0x1520FF` (its motion
+code with bit 0 flipped) 4 times in ~3,500 packets on new batteries, always
+mid-burst and mostly at −92 dBm. Tamper sirens while disarmed because that is the
 threat — sensors are disabled while the house is empty. Accepted cost: a
 battery change sounds the siren; silence it with Disarm.
 
