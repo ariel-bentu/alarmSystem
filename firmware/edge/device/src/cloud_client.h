@@ -52,7 +52,8 @@ class CloudClient {
   // Non-blocking; call every loop() iteration to service FirebaseClient's
   // async tasks (auth refresh, stream reconnects). Also retries the mint
   // with backoff if beginInitialConnect() did not succeed.
-  // sirenActive: true = 1s poll cadence, false = 5s.
+  // sirenActive: true = 1s poll cadence, false = 5s. main.cpp also passes
+  // true while a siren is held for the judge, so `commands/fp` lands in time.
   void loop(bool sirenActive = false);
 
   bool isReady() const;  // true once authenticated and streams attached

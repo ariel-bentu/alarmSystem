@@ -1459,7 +1459,12 @@ void loop() {
   // synchronous get/set), so tag it for the stall monitor: if loop() wedges
   // here, the 40s dump reads phase='cloud' rather than the generic 'loop'.
   stallMonitorPhase("cloud");
-  cloudClient.loop(siren.isActive());
+  // Fast-poll while a siren is HELD as well as while it sounds. The hold
+  // exists only to wait for the judge's `commands/fp`; at the idle 5s cadence,
+  // alternating /config and /commands, that advisory was read only every 10s,
+  // so a safe verdict landing ~7s after the trigger reached the device 7-17s
+  // in. Measured 2026-12-08; the judge itself is ~1s of that.
+  cloudClient.loop(siren.isActive() || pendingSirenDeadlineMs != 0);
   stallMonitorPhase("loop");
 
   // Re-read the clock: cloudClient.loop() above BLOCKS (DNS, TLS handshake,
