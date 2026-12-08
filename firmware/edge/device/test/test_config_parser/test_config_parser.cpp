@@ -507,6 +507,8 @@ void test_nvr_fields_default_when_absent() {
   TEST_ASSERT_EQUAL_UINT16(45, cfg.captureCooldownSec); // default
   // No `cd`: keep capturing while disarmed, the behaviour before the field.
   TEST_ASSERT_TRUE(cfg.captureWhenDisarmed);
+  // No `ct`: camera person trigger off.
+  TEST_ASSERT_FALSE(cfg.camTrigger);
   // No cmask at all: capture nothing, NOT all channels.
   TEST_ASSERT_EQUAL_UINT8(0, cfg.sensors[0].cameraMask);
 }
@@ -521,6 +523,15 @@ void test_capture_when_disarmed_off() {
   Config cfg;
   TEST_ASSERT_TRUE(ConfigParser::parseConfigJson(json, &cfg));
   TEST_ASSERT_FALSE(cfg.captureWhenDisarmed);
+}
+
+void test_camera_trigger_on() {
+  const char* json =
+    "{ \"a\":false, \"d\":0, \"nm\":2, \"ct\":1, "
+    "\"r\":[\"0x0061D\"], \"c\":[[{\"t\":0}]] }";
+  Config cfg;
+  TEST_ASSERT_TRUE(ConfigParser::parseConfigJson(json, &cfg));
+  TEST_ASSERT_TRUE(cfg.camTrigger);
 }
 
 void test_camera_mask_per_sensor_and_short_array() {
@@ -665,6 +676,7 @@ void setup() {
   RUN_TEST(test_parses_nvr_fields);
   RUN_TEST(test_nvr_fields_default_when_absent);
   RUN_TEST(test_capture_when_disarmed_off);
+  RUN_TEST(test_camera_trigger_on);
   RUN_TEST(test_camera_mask_per_sensor_and_short_array);
   RUN_TEST(test_parse_breach);
   RUN_TEST(test_parse_breach_absent);

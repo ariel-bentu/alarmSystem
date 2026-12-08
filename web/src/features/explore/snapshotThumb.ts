@@ -28,6 +28,12 @@ export function snapshotSummary(
       verdictLabel = "Confirmed breach (AI)";
     } else if (note.startsWith("false positive")) {
       verdictLabel = "False positive (AI)";
+    } else if (note.startsWith("observe (AI): person")) {
+      // Camera person trigger, observe-only (rfId "CAM"): the NVR saw someone
+      // and the judge agreed. Nobody was alerted.
+      verdictLabel = "Person (AI, observe)";
+    } else if (note.startsWith("observe (AI): no person")) {
+      verdictLabel = "No person (AI, observe)";
     } else if (note.startsWith("safe")) {
       // The withheld-advisory path: a sibling channel already recorded a
       // breach, so this channel's own "safe" verdict is logged but not

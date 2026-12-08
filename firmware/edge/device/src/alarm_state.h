@@ -125,6 +125,12 @@ struct Config {
   // NVR's own motion/AI detection before alerting. nvrMode: 0=off,
   // 1=capture, 2=capture+judge.
   char nvrHost[32] = {};
+  // Subscribe to the NVR's own person detection while armed and send each
+  // detection's frame to the AI judge (rfId "CAM"). RTDB `ct: 1`; absent =
+  // off. See nvr_alarm_watch.h. HERE on purpose: it fills the padding byte
+  // before nvrPort (offset 2609, measured), so sizeof stays 2664 and no
+  // kMagic bump is needed. At the end of the struct it measured 2668.
+  bool camTrigger = false;
   uint16_t nvrPort = 34567;
   char nvrUser[24] = {};
   char nvrPassword[24] = {};

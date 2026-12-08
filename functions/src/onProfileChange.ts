@@ -93,6 +93,7 @@ export const onProjectConfigChange = onDocumentWritten(
       before.nvrPassword === after.nvrPassword &&
       before.captureCooldownSec === after.captureCooldownSec &&
       before.captureWhenDisarmed === after.captureWhenDisarmed &&
+      before.cameraTrigger === after.cameraTrigger &&
       before.judgeWaitSec === after.judgeWaitSec
     ) {
       return;
@@ -223,6 +224,7 @@ async function rebuildConfig(projectId: string): Promise<void> {
       nvrPassword: projectData?.nvrPassword,
       captureCooldownSec: projectData?.captureCooldownSec,
       captureWhenDisarmed: projectData?.captureWhenDisarmed,
+      cameraTrigger: projectData?.cameraTrigger,
     },
     // Deliberately the SAME setting that gates the notification deferral, not
     // a second knob. Both answer one question — how long to wait for the

@@ -454,7 +454,17 @@ export default function ExplorePage() {
                             ? "explore.verdict.breach"
                             : verdictLabel === "False positive (AI)"
                               ? "explore.verdict.safe"
-                              : undefined;
+                              : verdictLabel === "Person (AI, observe)"
+                                ? "explore.verdict.observePerson"
+                                : verdictLabel === "No person (AI, observe)"
+                                  ? "explore.verdict.observeNone"
+                                  : undefined;
+                        const verdictClass =
+                          verdictLabel === "Confirmed breach (AI)"
+                            ? "badge badge--danger"
+                            : verdictLabel === "Person (AI, observe)"
+                              ? "badge badge--warn"
+                              : "badge badge--ok";
                         return (
                           <tr key={tl.id}>
                             <td>
@@ -462,7 +472,13 @@ export default function ExplorePage() {
                               {ago && <span className="muted"> ({ago})</span>}
                             </td>
                             <td>{tl.sensorName ?? "—"}</td>
-                            <td>{t("explore.eventType.manual_capture" as TranslationKey)}</td>
+                            <td>
+                              {t(
+                                (tl.rfId === "CAM"
+                                  ? "explore.eventType.camera_person"
+                                  : "explore.eventType.manual_capture") as TranslationKey
+                              )}
+                            </td>
                             <td>
                               {hasImages ? (
                                 <div className="row" style={{ gap: "var(--sp-2)", alignItems: "center" }}>
@@ -481,13 +497,7 @@ export default function ExplorePage() {
                                     })}
                                   </button>
                                   {verdictKey && (
-                                    <span
-                                      className={
-                                        verdictLabel === "Confirmed breach (AI)"
-                                          ? "badge badge--danger"
-                                          : "badge badge--ok"
-                                      }
-                                    >
+                                    <span className={verdictClass}>
                                       {t(verdictKey)}
                                     </span>
                                   )}

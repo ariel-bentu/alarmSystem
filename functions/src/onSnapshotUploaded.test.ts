@@ -1009,4 +1009,62 @@ describe("handleSnapshotUpload", () => {
     // an "all clear" would contradict the alarm still standing.
     expect(vi.mocked(deps.notify).mock.calls.length).toBe(callsAfterBreach);
   });
+
+  describe("camera person trigger (rfId CAM, observe-only)", () => {
+    const camObject = (ch: number) => `${PROJECT_ID}/snapshots/CAM/${TS}/ch${ch}.jpg`;
+    const camDoc = (fs: ReturnType<typeof makeFakeFirestore>) =>
+      fs._store.get(`projects/${PROJECT_ID}/timeline/CAM_${TS}`);
+
+    it("records a breach verdict on the timeline and does nothing else", async () => {
+      const stubJudge = { judge: vi.fn(async () => ({ verdict: "breach" as const, reason: "person likely (p=0.87)" })) };
+      vi.mocked(judgeFor).mockReturnValue(stubJudge);
+      const { deps, fs, rtdb } = makeDeps({
+        project: { nvrMode: "capture+judge", cameraTrigger: "observe", cameraNames: { "3": "Gate" } },
+      });
+
+      await handleSnapshotUpload(deps, camObject(3));
+
+      expect(stubJudge.judge).toHaveBeenCalledTimes(1);
+      const doc = camDoc(fs);
+      expect(doc?.sensorName).toBe("Camera: person detected");
+      expect(doc?.aiNote).toBe("observe (AI): person — Gate — person likely (p=0.87)");
+      expect(deps.notify).not.toHaveBeenCalled();
+      expect(sendTelegramPhoto).not.toHaveBeenCalled();
+      expect(rtdb._store.get(`${PROJECT_ID}/commands/fp`)).toBeUndefined();
+      expect(rtdb._store.get(`${PROJECT_ID}/commands/breach`)).toBeUndefined();
+    });
+
+    it("records a safe verdict without writing the false-positive advisory", async () => {
+      const stubJudge = { judge: vi.fn(async () => ({ verdict: "safe" as const, reason: "no person (p=0.12)" })) };
+      vi.mocked(judgeFor).mockReturnValue(stubJudge);
+      const { deps, fs, rtdb } = makeDeps({
+        project: { nvrMode: "capture+judge", cameraTrigger: "observe" },
+      });
+
+      await handleSnapshotUpload(deps, camObject(1));
+
+      expect(camDoc(fs)?.aiNote).toBe("observe (AI): no person — camera 1 — no person (p=0.12)");
+      expect(rtdb._store.get(`${PROJECT_ID}/commands/fp`)).toBeUndefined();
+      expect(deps.notify).not.toHaveBeenCalled();
+    });
+
+    it("stores but does not judge when the trigger is off or the system disarmed", async () => {
+      for (const [project, armed] of [
+        [{ nvrMode: "capture+judge" }, true],
+        [{ nvrMode: "capture+judge", cameraTrigger: "off" }, true],
+        [{ nvrMode: "capture+judge", cameraTrigger: "observe" }, false],
+        [{ nvrMode: "capture", cameraTrigger: "observe" }, true],
+      ] as const) {
+        vi.mocked(judgeFor).mockReset();
+        const { deps, fs } = makeDeps({
+          project: { ...project },
+          rtdbSeed: { [`${PROJECT_ID}/state/armed`]: armed },
+        });
+        await handleSnapshotUpload(deps, camObject(2));
+        expect(judgeFor).not.toHaveBeenCalled();
+        expect(camDoc(fs)?.snapshots).toHaveLength(1);
+        expect(camDoc(fs)?.aiNote).toBeUndefined();
+      }
+    });
+  });
 });

@@ -62,6 +62,8 @@ bool parseConfigJson(const char* json, Config* out) {
   // Absent = capture while disarmed too (the pre-field behaviour); the cloud
   // only emits `cd: 0` when the project turned it off.
   out->captureWhenDisarmed = (doc["cd"] | 1) != 0;
+  // Camera person trigger: only `ct: 1` turns it on.
+  out->camTrigger = (doc["ct"] | 0) != 0;
 
   // Siren hold for non-definite sensors. 0/absent = fire immediately, which
   // is what every config written before this field decodes to.

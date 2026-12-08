@@ -23,6 +23,21 @@ describe("snapshotSummary", () => {
     expect(s.verdictLabel).toBe("False positive (AI)");
   });
 
+  it("labels observe-only camera trigger verdicts", () => {
+    const person = snapshotSummary({
+      id: "CAM_1",
+      snapshots: [{ channel: 3, url: "u" }],
+      aiNote: "observe (AI): person — Gate — person likely (p=0.87)",
+    } as TimelineSnapshotDoc);
+    expect(person.verdictLabel).toBe("Person (AI, observe)");
+    const none = snapshotSummary({
+      id: "CAM_2",
+      snapshots: [{ channel: 3, url: "u" }],
+      aiNote: "observe (AI): no person — Gate — no person (p=0.12)",
+    } as TimelineSnapshotDoc);
+    expect(none.verdictLabel).toBe("No person (AI, observe)");
+  });
+
   it("has images but no judge note", () => {
     const s = snapshotSummary({
       id: "0x2E5B73_3",

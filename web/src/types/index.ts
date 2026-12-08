@@ -101,6 +101,11 @@ export interface Project {
   // before this field). false = only while armed, or when the trigger raised
   // an alarm. Saved on change in the Camera tab; device-visible as `cd`.
   captureWhenDisarmed?: boolean;
+  // The NVR's own person detection as a trigger for the AI judge. "observe" =
+  // while armed, each detection's frame is judged and the verdict recorded on
+  // the timeline (rfId "CAM"), alerting nobody. Absent = off. Saved on change
+  // in the Camera tab; device-visible as `ct` (only with capture+judge).
+  cameraTrigger?: "off" | "observe";
   // Days to retain snapshots before deletion. Optional: absent uses default.
   snapshotRetentionDays?: number;
   // Judge provider for alarm-cause analysis. Optional: absent means no judgment.

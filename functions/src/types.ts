@@ -357,6 +357,11 @@ export interface Project {
   // before this field). false = only while armed, or when the trigger raised
   // an alarm (an `always` rule). Device-visible as RtdbConfig `cd`.
   captureWhenDisarmed?: boolean;
+  // The NVR's own person detection as a trigger for the AI judge. "observe"
+  // (only value besides off) = while armed, the device grabs each detection's
+  // camera as rfId "CAM" and onSnapshotUploaded records the judge's verdict
+  // on the timeline, alerting nobody. Absent = off. Device-visible as `ct`.
+  cameraTrigger?: "off" | "observe";
   // Days to retain snapshots before deletion. Optional: absent uses default.
   snapshotRetentionDays?: number;
   // Judge provider for alarm-cause analysis. Optional: absent means no judgment.
@@ -474,6 +479,9 @@ export interface RtdbConfig {
   // 0 = no trigger snapshots while disarmed. Omitted (device default: capture)
   // unless the project turned captureWhenDisarmed off.
   cd?: 0;
+  // 1 = subscribe to the NVR's person detection while armed (camera
+  // trigger). Omitted when off; only emitted with capture+judge.
+  ct?: 1;
   // Per-sensor camera bitmask, index-aligned with r: channel N is bit N-1, so
   // channel 1 is 0x01 and channel 8 is 0x80. 0 means this sensor captures
   // nothing. Omitted entirely when every mask is 0.

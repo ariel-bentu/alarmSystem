@@ -411,6 +411,23 @@ also syncs the non-secret `pushoverConfigured` mirror that the status badge
 and `set:notifyKey` share, and it requires BOTH halves, since Pushover sends
 nothing with one.
 
+**Camera person trigger, observe-only (2026-12-08) — built, NOT deployed,
+NOT on hardware.** Plan + measurements:
+`docs/superpowers/plans/2026-12-08-camera-person-trigger.md`. The NVR pushes
+its OWN person detection over DVRIP (subscribe msg 1500, events msg 1504,
+keep-alive 1006), within 1s, with `Channel` = the same number OPSNAP takes.
+**Only person events arrive; plain motion is never pushed** (a waved coat
+counts as a person). Camera 3 (gate, far) needed person-detection
+`Sensitivity` 1 → 2 on the NVR to catch someone there; changed on the NVR
+directly. With `cameraTrigger: "observe"` (Camera tab, RTDB `ct: 1`, only
+with capture+judge) the device holds that subscription **while armed**, grabs
+the camera that fired (30s cooldown per camera, skipped during siren / hold /
+entry delay) and uploads it as rfId **`CAM`**; `onSnapshotUploaded` judges it
+and writes `aiNote: "observe (AI): person|no person — …"`. **Nothing alerts,
+nothing touches the siren** — a week of real nights decides what alerting
+should be. `Config.camTrigger` sits in the padding byte after `nvrHost`
+(measured): `sizeof(Config)` unchanged at 2664, no kMagic bump.
+
 **Decisions API judge + hold fast-poll (2026-12-08) — DEPLOYED, OTA
 installed `2026.12.08-1459-64866a7` (verified `ok`).** `judgeProvider:
 "gemini-decision"` (`DecisionJudge`, `gemini-decision-1`, same Gemini key)

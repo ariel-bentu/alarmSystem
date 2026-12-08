@@ -89,6 +89,10 @@ export interface NvrSettings {
   // Absent/true = capture on every trigger (the behaviour before this field).
   // false = only while armed, or when the trigger itself raised an alarm.
   captureWhenDisarmed?: boolean;
+  // "observe" = the device subscribes to the NVR's person detection while
+  // armed. Only meaningful with capture+judge: without the judge a camera
+  // frame would just be stored.
+  cameraTrigger?: "off" | "observe";
 }
 
 const NVR_MODE_CODE: Record<"off" | "capture" | "capture+judge", 0 | 1 | 2> = {
@@ -305,7 +309,7 @@ export function buildRtdbConfig(
  */
 function nvrKeys(
   nvr?: NvrSettings
-): Pick<RtdbConfig, "nh" | "np" | "nu" | "nw" | "nm" | "cc" | "cd"> {
+): Pick<RtdbConfig, "nh" | "np" | "nu" | "nw" | "nm" | "cc" | "cd" | "ct"> {
   const mode = nvr?.nvrMode;
   if (!mode || mode === "off") return {};
   return {
@@ -316,6 +320,9 @@ function nvrKeys(
     ...(nvr.nvrPassword ? { nw: nvr.nvrPassword } : {}),
     ...(nvr.captureCooldownSec !== undefined ? { cc: nvr.captureCooldownSec } : {}),
     ...(nvr.captureWhenDisarmed === false ? { cd: 0 as const } : {}),
+    ...(nvr.cameraTrigger === "observe" && mode === "capture+judge"
+      ? { ct: 1 as const }
+      : {}),
   };
 }
 

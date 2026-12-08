@@ -4,6 +4,7 @@
 #include <WiFiClient.h>
 
 #include "dvrip_protocol.h"
+#include "nvr_alarm_watch.h"
 #include "io_deadline.h"
 
 namespace {
@@ -193,4 +194,62 @@ bool CameraClient::portOpen(const char* host, uint16_t port, int32_t timeoutMs) 
   const bool ok = tcp.connect(host, port, timeoutMs);
   tcp.stop();
   return ok;
+}
+
+namespace {
+
+bool sendFrame(WiFiClient& tcp, uint16_t msgId, uint32_t sessionId, const char* sid) {
+  char json[96];
+  std::snprintf(json, sizeof(json),
+                "{ \"Name\" : \"%s\", \"SessionID\" : \"%s\" }",
+                msgId == NvrAlarm::kMsgKeepAlive ? "KeepAlive" : "", sid);
+  uint8_t frame[160];
+  const size_t len = Dvrip::buildFrame(msgId, json, sessionId, frame, sizeof(frame));
+  return len != 0 && tcp.write(frame, len) == len;
+}
+
+}  // namespace
+
+bool CameraClient::openAlarmSession(const Config& cfg, const char* host,
+                                    WiFiClient& tcp, uint32_t& sessionId) {
+  IoDeadline deadline(kGrabDeadlineMs);
+  deadline.arm(millis());
+  char sessionIdHex[16];
+  if (!connectAndLogin(cfg, host, tcp, deadline, sessionIdHex)) return false;
+  sessionId = (uint32_t)strtoul(sessionIdHex, nullptr, 16);
+
+  if (!sendFrame(tcp, NvrAlarm::kMsgGuard, sessionId, sessionIdHex)) {
+    Serial.println("camera: alarm subscribe write failed");
+    tcp.stop();
+    return false;
+  }
+  deadline.progress(millis());
+
+  uint8_t header[20];
+  if (!readExact(tcp, header, sizeof(header), deadline)) {
+    Serial.println("camera: alarm subscribe reply timed out");
+    tcp.stop();
+    return false;
+  }
+  Dvrip::Header h = Dvrip::parseHeader(header, sizeof(header));
+  char body[256];
+  if (!h.ok || h.bodyLen == 0 || h.bodyLen >= sizeof(body) ||
+      !readExact(tcp, reinterpret_cast<uint8_t*>(body), h.bodyLen, deadline)) {
+    Serial.println("camera: malformed alarm subscribe reply");
+    tcp.stop();
+    return false;
+  }
+  body[h.bodyLen] = '\0';
+  if (Dvrip::loginRet(body) != 100) {
+    Serial.printf("camera: alarm subscribe rejected: %s\n", body);
+    tcp.stop();
+    return false;
+  }
+  return true;
+}
+
+bool CameraClient::keepAlive(WiFiClient& tcp, uint32_t sessionId) {
+  char sid[16];
+  std::snprintf(sid, sizeof(sid), "0x%08X", (unsigned)sessionId);
+  return sendFrame(tcp, NvrAlarm::kMsgKeepAlive, sessionId, sid);
 }

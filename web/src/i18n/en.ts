@@ -325,6 +325,11 @@ export const en = {
   "cfg.camera.captureWhenDisarmed": "Capture while disarmed",
   "cfg.camera.captureWhenDisarmedHelp":
     "Off: snapshots are taken only while the system is armed, or when a trigger raises an alarm while disarmed (an always-on rule). Manual Capture always works.",
+  "cfg.camera.cameraTrigger": "Camera person detection",
+  "cfg.camera.cameraTriggerOff": "Off",
+  "cfg.camera.cameraTriggerObserve": "Observe only",
+  "cfg.camera.cameraTriggerHelp":
+    "Observe only: while armed, whenever the recorder's own person detection fires, that camera's frame is sent to the AI judge and the verdict is shown in Events. Nobody is alerted and the siren is never touched. Needs Capture + AI judge mode and a firmware with this feature.",
   "cfg.camera.retention": "Snapshot retention (days)",
   "cfg.camera.retentionHelp": "Snapshots older than this are deleted automatically.",
   "cfg.camera.names": "Camera names",
@@ -396,6 +401,7 @@ export const en = {
   "explore.eventType.device_offline": "Went offline",
   "explore.eventType.device_online": "Back online",
   "explore.eventType.manual_capture": "Manual capture",
+  "explore.eventType.camera_person": "Camera saw a person",
   // Camera snapshots + AI verdict, joined from the separate `timeline`
   // collection (see snapshotThumb.ts) rather than carried on the event row
   // itself.
@@ -404,6 +410,8 @@ export const en = {
   "explore.browseSnapshots": "{count} photo(s)",
   "explore.verdict.breach": "Confirmed breach (AI)",
   "explore.verdict.safe": "False positive (AI)",
+  "explore.verdict.observePerson": "Person (AI, observe only)",
+  "explore.verdict.observeNone": "No person (AI, observe only)",
   "explore.expandedSnapshotAlt": "Expanded camera snapshot",
   "explore.renameCameras": "Rename cameras",
   "explore.cameraNamePlaceholder": "Camera {channel}",

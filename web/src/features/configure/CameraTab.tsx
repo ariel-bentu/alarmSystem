@@ -48,6 +48,9 @@ export default function CameraTab() {
   const [captureWhenDisarmed, setCaptureWhenDisarmed] = useState(
     project?.captureWhenDisarmed !== false
   );
+  const [cameraTrigger, setCameraTrigger] = useState<"off" | "observe">(
+    project?.cameraTrigger ?? "off"
+  );
   const [instantBusy, setInstantBusy] = useState(false);
   const { toast, showToast } = useToast();
 
@@ -58,6 +61,29 @@ export default function CameraTab() {
   useEffect(() => {
     setCaptureWhenDisarmed(project?.captureWhenDisarmed !== false);
   }, [project?.captureWhenDisarmed]);
+
+  useEffect(() => {
+    setCameraTrigger(project?.cameraTrigger ?? "off");
+  }, [project?.cameraTrigger]);
+
+  // Saved on change, like captureWhenDisarmed above.
+  const changeCameraTrigger = async (next: "off" | "observe") => {
+    if (!projectId) return;
+    const previous = cameraTrigger;
+    setCameraTrigger(next);
+    setInstantBusy(true);
+    setError(null);
+    try {
+      await updateDoc(projectDoc(projectId), { cameraTrigger: next });
+      await reloadProject();
+      showToast(t("common.saved"));
+    } catch (e) {
+      setCameraTrigger(previous);
+      setError(e instanceof Error ? e.message : t("settings.saveFailed"));
+    } finally {
+      setInstantBusy(false);
+    }
+  };
 
   const toggleCaptureWhenDisarmed = async (next: boolean) => {
     if (!projectId) return;
@@ -270,6 +296,22 @@ export default function CameraTab() {
               <span>{t("cfg.camera.captureWhenDisarmed")}</span>
             </label>
             <p className="muted">{t("cfg.camera.captureWhenDisarmedHelp")}</p>
+          </div>
+
+          <div className="field">
+            <label className="field__label" htmlFor="camera-trigger">
+              {t("cfg.camera.cameraTrigger")}
+            </label>
+            <select
+              id="camera-trigger"
+              value={cameraTrigger}
+              disabled={instantBusy}
+              onChange={(e) => void changeCameraTrigger(e.target.value as "off" | "observe")}
+            >
+              <option value="off">{t("cfg.camera.cameraTriggerOff")}</option>
+              <option value="observe">{t("cfg.camera.cameraTriggerObserve")}</option>
+            </select>
+            <p className="muted">{t("cfg.camera.cameraTriggerHelp")}</p>
           </div>
 
           <div className="field">

@@ -182,7 +182,13 @@ export async function handleSnapshotUpload(
       break;
     }
   }
-  const sensorName = sensor?.name ?? (rfId === "MANUAL" ? "Manual capture" : rfId);
+  const sensorName =
+    sensor?.name ??
+    (rfId === "MANUAL"
+      ? "Manual capture"
+      : rfId === CAMERA_TRIGGER_RFID
+        ? CAMERA_TRIGGER_NAME
+        : rfId);
 
   // --- 1. Always augment the timeline, regardless of mode/armed state ---
   const url = await deps.downloadUrl(projectId, objectName);
@@ -213,6 +219,13 @@ export async function handleSnapshotUpload(
   // Manual captures have no alarm to confirm or deny — skip the judge entirely.
   if (rfId === "MANUAL") {
     console.log(`onSnapshotUploaded: manual capture for ${projectId} — skipping judge`);
+    return;
+  }
+
+  // The NVR's own person detection sent this frame, not a sensor. Observe-only:
+  // record the verdict, touch nothing else. See observeCameraTrigger().
+  if (rfId === CAMERA_TRIGGER_RFID) {
+    await observeCameraTrigger(deps, project, objectName, ts, channel, timelineRef);
     return;
   }
 
@@ -259,13 +272,7 @@ export async function handleSnapshotUpload(
   // Keys live in the server-only `config/judge` doc (see judgeConfig.ts).
   // Read only here, past every gate above.
   const keys = await deps.judgeKeys();
-  const providerKey =
-    project.judgeProvider === "claude"
-      ? keys.anthropic
-      : project.judgeProvider === "gemini" || project.judgeProvider === "gemini-decision"
-        ? keys.gemini
-        : undefined;
-  if (!providerKey) {
+  if (!providerKeyFor(project, keys)) {
     console.log(
       `onSnapshotUploaded: no API key configured for judgeProvider=` +
         `${project.judgeProvider ?? "unset"} — skipping judge`
@@ -458,6 +465,77 @@ export async function handleSnapshotUpload(
     text: `✓ Cleared — ${sensorName}, ${cameraName ?? `camera ${channel}`} — ${reason}`,
     severity: "notice",
   });
+}
+
+function providerKeyFor(project: Project, keys: JudgeKeys): string | undefined {
+  if (project.judgeProvider === "claude") return keys.anthropic;
+  if (project.judgeProvider === "gemini" || project.judgeProvider === "gemini-decision") {
+    return keys.gemini;
+  }
+  return undefined;
+}
+
+/** rfId the device uploads a camera person-detection frame under. */
+export const CAMERA_TRIGGER_RFID = "CAM";
+export const CAMERA_TRIGGER_NAME = "Camera: person detected";
+
+/**
+ * A frame the device grabbed because the NVR's own person detection fired
+ * (firmware nvr_alarm_watch.h), not because a sensor did.
+ *
+ * OBSERVE-ONLY on purpose: the verdict lands in the timeline's aiNote and
+ * nothing else happens. No notification, no commands/fp or commands/breach,
+ * no pendingAlarms, no coordination doc: none of those has a sensor alarm to
+ * attach to, and how a camera-only breach should alert is exactly what a week
+ * of these notes is meant to decide.
+ *
+ * aiNote starts "observe (AI): person" or "observe (AI): no person"; the web's
+ * snapshotThumb.ts parses that prefix.
+ */
+async function observeCameraTrigger(
+  deps: SnapshotUploadDeps,
+  project: Project,
+  objectName: string,
+  ts: number,
+  channel: number,
+  timelineRef: ReturnType<SnapshotUploadDeps["db"]["doc"]>
+): Promise<void> {
+  const projectId = project.id;
+  const armed = (await deps.rtdb.ref(`${projectId}/state/armed`).get()).val() === true;
+  if (project.cameraTrigger !== "observe" || !shouldJudge({ armed, nvrMode: project.nvrMode })) {
+    console.log(
+      `onSnapshotUploaded: camera trigger ${projectId} ch${channel} not judged ` +
+        `(cameraTrigger=${project.cameraTrigger ?? "off"} armed=${armed} ` +
+        `nvrMode=${project.nvrMode ?? "off"})`
+    );
+    return;
+  }
+  const keys = await deps.judgeKeys();
+  if (!providerKeyFor(project, keys)) {
+    console.log(
+      `onSnapshotUploaded: no API key for judgeProvider=${project.judgeProvider ?? "unset"} ` +
+        `— camera trigger not judged`
+    );
+    return;
+  }
+  const jpeg = await deps.downloadJpeg(projectId, objectName);
+  const judge = judgeFor(project.judgeProvider, keys, project.judgeModel);
+  const hour = new Date(ts).getHours();
+  const cameraName = project.cameraNames?.[String(channel)]?.trim() || undefined;
+  const { verdict, reason } = await judge.judge(jpeg, {
+    sensorName: CAMERA_TRIGGER_NAME,
+    channel,
+    ...(cameraName ? { cameraName } : {}),
+    armed: true,
+    timeOfDay: hour >= 6 && hour < 18 ? "day" : "night",
+    prompt: project.judgePrompt ?? "",
+  });
+  await timelineRef.update({
+    aiNote:
+      `observe (AI): ${verdict === "breach" ? "person" : "no person"} — ` +
+      `${cameraName ?? `camera ${channel}`} — ${reason}`,
+  });
+  console.log(`onSnapshotUploaded: camera trigger ${projectId} ch${channel} → ${verdict} (${reason})`);
 }
 
 /**

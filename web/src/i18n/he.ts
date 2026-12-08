@@ -319,6 +319,11 @@ export const he: Record<TranslationKey, string> = {
   "cfg.camera.captureWhenDisarmed": "צלם גם כשהמערכת לא דרוכה",
   "cfg.camera.captureWhenDisarmedHelp":
     "כבוי: צילום רק כשהמערכת דרוכה, או כשהפעלה גורמת לאזעקה גם במצב לא דרוך (חוק שפעיל תמיד). צילום ידני עובד תמיד.",
+  "cfg.camera.cameraTrigger": "זיהוי אדם במצלמות",
+  "cfg.camera.cameraTriggerOff": "כבוי",
+  "cfg.camera.cameraTriggerObserve": "מעקב בלבד",
+  "cfg.camera.cameraTriggerHelp":
+    "מעקב בלבד: כשהמערכת דרוכה וזיהוי האדם של המקליט מופעל, התמונה מאותה מצלמה נשלחת לשופט ה-AI וההחלטה מוצגת באירועים. אף אחד לא מקבל התראה והסירנה לא מופעלת. דורש מצב צילום + שופט AI וקושחה שתומכת בזה.",
   "cfg.camera.retention": "שמירת תמונות (ימים)",
   "cfg.camera.retentionHelp": "תמונות ישנות יותר ממספר הימים הזה יימחקו אוטומטית.",
   "cfg.camera.names": "שמות מצלמות",
@@ -384,12 +389,15 @@ export const he: Record<TranslationKey, string> = {
   "explore.eventType.device_offline": "מנותק",
   "explore.eventType.device_online": "חזר לפעולה",
   "explore.eventType.manual_capture": "צילום ידני",
+  "explore.eventType.camera_person": "מצלמה זיהתה אדם",
   // תמונות מצלמה ואימות AI, המחוברים מאוסף timeline נפרד.
   "explore.camera": "מצלמה",
   "explore.snapshotAlt": "מצלמה {channel}",
   "explore.browseSnapshots": "{count} תמונות",
   "explore.verdict.breach": "אושרה חדירה (AI)",
   "explore.verdict.safe": "אזעקת כזב (AI)",
+  "explore.verdict.observePerson": "אדם (AI, מעקב בלבד)",
+  "explore.verdict.observeNone": "אין אדם (AI, מעקב בלבד)",
   "explore.expandedSnapshotAlt": "תמונת מצלמה מוגדלת",
   "explore.renameCameras": "שינוי שמות מצלמות",
   "explore.cameraNamePlaceholder": "מצלמה {channel}",

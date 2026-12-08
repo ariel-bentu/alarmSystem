@@ -489,6 +489,24 @@ describe("buildRtdbConfig — NVR + per-sensor camera mask", () => {
     expect(build(false).cd).toBe(0);
   });
 
+  it("emits ct:1 only for an observing camera trigger with capture+judge", () => {
+    const build = (
+      nvrMode: "capture" | "capture+judge",
+      cameraTrigger?: "off" | "observe"
+    ) =>
+      buildRtdbConfig(
+        [{ id: "r1", name: "R", sensors: ["s1"], condition: { type: "immediate" } }],
+        [{ ...sensors[0], id: "s1", rfId: "0x0061DA", cameras: [1] } as any],
+        true, 30, true, [], [], undefined,
+        { nvrMode, nvrHost: "h", nvrPort: 34567, cameraTrigger }
+      );
+    expect(build("capture+judge", "observe").ct).toBe(1);
+    expect(build("capture+judge", undefined)).not.toHaveProperty("ct");
+    expect(build("capture+judge", "off")).not.toHaveProperty("ct");
+    // No judge, nothing to observe with.
+    expect(build("capture", "observe")).not.toHaveProperty("ct");
+  });
+
   it("ORs several cameras on one sensor into a single mask entry", () => {
     const cfg = buildRtdbConfig(
       [{ id: "r1", name: "R", sensors: ["s1"], condition: { type: "immediate" } }],

@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <vector>
 
+#include <WiFiClient.h>
+
 #include "alarm_state.h"
 
 namespace CameraClient {
@@ -34,5 +36,16 @@ bool verify(const Config& cfg, const char* host);
 // first filter: a LAN host answers in milliseconds, an empty address costs
 // the full timeout.
 bool portOpen(const char* host, uint16_t port, int32_t timeoutMs);
+
+// Connect + login, then subscribe the session to NVR alarms (DVRIP msg 1500).
+// On success `tcp` stays open and the NVR pushes msg 1504 frames on it (see
+// nvr_alarm_watch.h); `sessionId` is what keepAlive() needs. Bounded like
+// grab(). On failure `tcp` is closed.
+bool openAlarmSession(const Config& cfg, const char* host, WiFiClient& tcp,
+                      uint32_t& sessionId);
+
+// Writes one keep-alive (msg 1006). The reply arrives on the stream like any
+// other frame. False if the socket would not take it.
+bool keepAlive(WiFiClient& tcp, uint32_t sessionId);
 
 } // namespace CameraClient

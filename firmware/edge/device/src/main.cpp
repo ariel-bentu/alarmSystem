@@ -12,6 +12,7 @@
 #include "fw_version.h"
 #include "kerui_event.h"
 #include "nvr_locator.h"
+#include "nvr_alarm_watch.h"
 #include "local_web_server.h"
 #include "ota_updater.h"
 #include "provision_store.h"
@@ -1233,15 +1234,6 @@ void onNormalOperation() {
 }
 }  // namespace
 
-// Over-the-air firmware update — see ota_updater.h for the whole flow.
-// Called every loop(); cheap when nothing is happening.
-//
-// Runs AFTER pollCc1101()/siren.tick() in loop(), and the download itself is
-// sliced into ~40ms chunks, so the alarm keeps working while an update
-// downloads. The only blind window is the restart at the end, and that is
-// refused while the siren is sounding or held, or an entry delay is counting
-// down — those live only in RAM and a reboot would silently drop them.
-__attribute__((noinline))
 // Last octet of a dotted IPv4 string, or 0 for a hostname / anything else.
 static uint8_t lastOctet(const char* host) {
   IPAddress ip;
@@ -1299,6 +1291,116 @@ void tickNvrLocator(unsigned long now) {
   }
 }
 
+// Camera person trigger (nvr_alarm_watch.h): while armed, hold a DVRIP
+// session subscribed to the NVR's own person detection, and send each
+// detection's frame to the cloud as rfId "CAM", where the AI judge scores it.
+// Observe-only for now: the cloud records the verdict and alerts nobody.
+//
+// Every step is bounded: the connect + login + subscribe blocks <=1s connect
+// plus the 8s IoDeadline (tens of ms on a healthy NVR), reads take only what
+// is already buffered, and at most ONE grab + upload happens per loop() pass.
+NvrAlarm::Link camLink;
+NvrAlarm::DvripStream camStream;
+WiFiClient camTcp;
+uint32_t camSessionId = 0;
+
+static void closeCamLink(unsigned long now, bool lost) {
+  camTcp.stop();
+  camStream.reset();
+  camLink.onClosed(now, lost);
+  Serial.printf("[cam] alarm link closed%s\n", lost ? " (lost)" : "");
+}
+
+__attribute__((noinline))
+void tickCamTrigger(unsigned long now) {
+  const bool want = config.camTrigger && config.nvrMode == 2 && config.armed &&
+                    cloudClient.isReady() && WiFi.status() == WL_CONNECTED &&
+                    !otaUpdater.active();
+  switch (camLink.next(now, want)) {
+    case NvrAlarm::Link::Action::Connect: {
+      platformFeedWatchdog();
+      camStream.reset();
+      if (CameraClient::openAlarmSession(config, nvrLocator.effectiveHost(), camTcp,
+                                         camSessionId)) {
+        camLink.onConnected(millis());
+        Serial.printf("[cam] subscribed to NVR alarms at %s\n", nvrLocator.effectiveHost());
+      } else {
+        camLink.onConnectFailed(millis());
+      }
+      return;
+    }
+    case NvrAlarm::Link::Action::Disconnect:
+      closeCamLink(now, /*lost=*/want);
+      return;
+    case NvrAlarm::Link::Action::KeepAlive:
+      if (CameraClient::keepAlive(camTcp, camSessionId)) {
+        camLink.onSent(now);
+      } else {
+        closeCamLink(now, /*lost=*/true);
+        return;
+      }
+      break;
+    case NvrAlarm::Link::Action::None:
+      break;
+  }
+  if (!camLink.open()) return;
+
+  if (!camTcp.connected() && camTcp.available() <= 0) {
+    closeCamLink(now, /*lost=*/true);
+    return;
+  }
+
+  // Drain only what has already arrived; never wait for more.
+  uint8_t buf[256];
+  int avail;
+  while ((avail = camTcp.available()) > 0) {
+    int n = camTcp.read(buf, avail < (int)sizeof(buf) ? avail : (int)sizeof(buf));
+    if (n <= 0) break;
+    camLink.onReceived(now);
+    size_t used = 0;
+    while (used < (size_t)n) {
+      used += camStream.feed(buf + used, (size_t)n - used);
+      if (!camStream.hasFrame()) continue;
+      uint8_t ch = 0;
+      if (camStream.msgId() == NvrAlarm::kMsgAlarmInfo &&
+          NvrAlarm::parseAlarmStart(camStream.body(), &ch)) {
+        Serial.printf("[cam] NVR person alarm on camera %u\n", ch);
+        camLink.onAlarmStart(ch, now);
+      }
+      camStream.next();
+    }
+  }
+
+  // The siren, its hold and an entry delay have their own trigger capture,
+  // and the hold's fast /commands poll must not wait behind a grab.
+  const bool busy = siren.isActive() || pendingSirenDeadlineMs != 0 ||
+                    alarmState.isEntryDelayPending();
+  if (busy) {
+    camLink.dropPending();
+    return;
+  }
+  const uint8_t ch = camLink.takeGrab(now);
+  if (ch == 0) return;
+  const uint64_t ts = (uint64_t)time(nullptr) * 1000ULL;
+  platformFeedWatchdog();
+  std::vector<uint8_t> jpeg;
+  const bool grabbed = CameraClient::grab(config, nvrLocator.effectiveHost(), ch, jpeg);
+  nvrLocator.onGrabResult(grabbed, millis());
+  if (!grabbed) return;
+  platformFeedWatchdog();
+  const bool up = cloudClient.uploadSnapshot("CAM", ts, ch, jpeg.data(), jpeg.size());
+  Serial.printf("[cam] camera %u frame %s\n", ch, up ? "uploaded" : "upload FAILED");
+}
+
+// Over-the-air firmware update — see ota_updater.h for the whole flow.
+// Called every loop(); cheap when nothing is happening.
+//
+// Runs AFTER pollCc1101()/siren.tick() in loop(), and the download itself is
+// sliced into ~40ms chunks, so the alarm keeps working while an update
+// downloads. The only blind window is the restart at the end, and that is
+// refused while the siren is sounding or held, or an entry delay is counting
+// down — those live only in RAM and a reboot would silently drop them.
+__attribute__((noinline))
 void handleOta(unsigned long now) {
   // 1. Verify an image installed before this boot, or report its rollback.
   const bool healthy = cloudClient.isReady() && cloudClient.hasReceivedConfig();
@@ -1796,6 +1898,7 @@ void loop() {
 
   handleOta(now);
   tickNvrLocator(millis());
+  tickCamTrigger(millis());
 
   // Not while the portal is up: it owns port 80, and onNormalOperation()
   // starts this server only once the portal closes.
