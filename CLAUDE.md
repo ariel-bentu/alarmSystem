@@ -411,6 +411,31 @@ also syncs the non-secret `pushoverConfigured` mirror that the status badge
 and `set:notifyKey` share, and it requires BOTH halves, since Pushover sends
 nothing with one.
 
+**Decisions API judge + hold fast-poll (2026-12-08) — DEPLOYED, OTA
+installed `2026.12.08-1459-64866a7` (verified `ok`).** `judgeProvider:
+"gemini-decision"` (`DecisionJudge`, `gemini-decision-1`, same Gemini key)
+scores p(person) and calls breach at ≥ `DECISION_BREACH_THRESHOLD` 0.5. It
+is now the live provider. Measured on this project's frames: median 0.6s vs
+1.3s, ~580 vs ~1,230 tokens at a third of the price ($0.10/1M, no output).
+Empty frames scored 0.08–0.39 (a pedestrian on the street beyond the wall was
+the 0.39), people 0.95–0.96. **`resolution: "low"` on purpose**: high scored a
+lens blob 0.88. It gives no reasoning, so `aiNote` shows `p=…`. Only ~4
+positive frames, all daylight. **Collect night-IR positives before trusting
+0.5.** Switching back is a dropdown (Camera tab).
+
+The bigger speed win was firmware: the 1s poll applied only while the siren
+SOUNDED, so during a `sirenHoldSec` hold `commands/fp` was read every **10s**
+(5s cadence, alternating /config and /commands). A safe verdict lands ~7–11s
+after the trigger (2.6–4.2s NVR grab + upload, the rest the function), so with
+`judgeWaitSec` 15 the cancel often arrived after the hold had fired. Now
+`cloudClient.loop(siren.isActive() || pendingSirenDeadlineMs != 0)`.
+
+⚠️ **The NVR changed IP after the 2026-11-19 outage (DHCP) and no capture
+worked from ~11-25 to 12-08 — the judge was blind, silently.** A capture
+failure only reaches serial. `nvrHost` was corrected. Still open: a DHCP
+reservation on the router, and a `doSchedule` row that does a daily manual
+capture and alerts when the expected channels don't arrive.
+
 **Portal no longer a dead end + armed-while-offline warning (2026-11-22).**
 A grid outage on 2026-11-19 left the device **powered but fully dead for
 ~57h**: a provisioned device whose boot-time WiFi connect timed out fell into
