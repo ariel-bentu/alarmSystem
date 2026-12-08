@@ -15,12 +15,24 @@
 
 namespace CameraClient {
 
-// Connects to the NVR (cfg.nvrHost:nvrPort), logs in via DVRIP/sofia-hash
+// Connects to the NVR at `host`:cfg.nvrPort — normally cfg.nvrHost, or the
+// NvrLocator's override after the NVR moved — logs in via DVRIP/sofia-hash
 // auth, and requests an OPSNAP still from `channel`. On success, copies the
 // JPEG bytes into `out` and returns true. Best-effort: returns false and
 // logs one line on any failure (connect, login, timeout, non-JPEG
 // response) — never throws, never hangs past its internal deadline. Not
 // native-tested: this is socket I/O, exercised against the real NVR.
-bool grab(const Config& cfg, uint8_t channel, std::vector<uint8_t>& out);
+bool grab(const Config& cfg, const char* host, uint8_t channel,
+          std::vector<uint8_t>& out);
+
+// Connect + DVRIP login at `host` with cfg's credentials, then hang up. True
+// only on a successful login, so another DVRIP device on the LAN does not
+// pass. Bounded like grab(); used by the NvrLocator's probe and scan.
+bool verify(const Config& cfg, const char* host);
+
+// TCP connect to host:port within timeoutMs, then close. The scan's cheap
+// first filter: a LAN host answers in milliseconds, an empty address costs
+// the full timeout.
+bool portOpen(const char* host, uint16_t port, int32_t timeoutMs);
 
 } // namespace CameraClient

@@ -215,6 +215,13 @@ class CloudClient {
   void reportOtaStatus(const char* status, const char* version,
                        const char* detail = nullptr, int progress = -1);
 
+  // Write /{projectId}/state/nvr = { status, host, from?, at } on an
+  // NvrLocator status CHANGE ("ok" | "moved" | "unreachable"). The cloud's
+  // onNvrStatus updates Firestore nvrHost on "moved" and alerts on
+  // "unreachable". Returns true only when the write landed, so the locator
+  // keeps the report queued through a cloud outage.
+  bool reportNvrStatus(const char* status, const char* host, const char* from);
+
   // The current Firebase ID token, for the OTA download's Authorization
   // header — the same identity (role=device, projectId claim) the Storage
   // SDK path uses, so storage.rules governs it identically.

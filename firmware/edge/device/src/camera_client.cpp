@@ -16,6 +16,11 @@ namespace {
 // 12s used for the primary Firebase socket.
 constexpr uint32_t kGrabDeadlineMs = 8000;
 
+// The NVR is on the LAN: a live host answers a connect in milliseconds. The
+// WiFiClient default (3s) meant a VANISHED host blocked loop() ~3s per
+// channel on every trigger — measured as the whole two-week IP-change outage.
+constexpr int32_t kConnectTimeoutMs = 1000;
+
 // Reads exactly `len` bytes from `tcp` into `buf`, honoring `deadline`.
 // Returns false (without having necessarily read everything) on timeout or
 // a closed connection.
@@ -45,13 +50,15 @@ bool readExact(WiFiClient& tcp, uint8_t* buf, size_t len, IoDeadline& deadline) 
 
 } // namespace
 
-bool CameraClient::grab(const Config& cfg, uint8_t channel,
-                         std::vector<uint8_t>& out) {
-  IoDeadline deadline(kGrabDeadlineMs);
-  deadline.arm(millis());
+namespace {
 
-  WiFiClient tcp;
-  if (!tcp.connect(cfg.nvrHost, cfg.nvrPort)) {
+// Connect + DVRIP login. On success `tcp` is open and logged in and
+// `sessionIdHex` holds the session; on failure it has logged one line and
+// closed `tcp`. Shared by grab() and verify(), so "verified" means exactly
+// "a grab would get past login".
+bool connectAndLogin(const Config& cfg, const char* host, WiFiClient& tcp,
+                     IoDeadline& deadline, char (&sessionIdHex)[16]) {
+  if (!tcp.connect(host, cfg.nvrPort, kConnectTimeoutMs)) {
     Serial.println("camera: connect failed");
     return false;
   }
@@ -61,7 +68,7 @@ bool CameraClient::grab(const Config& cfg, uint8_t channel,
   char loginJson[256];
   Dvrip::loginBody(cfg.nvrUser, hashedPw, loginJson, sizeof(loginJson));
 
-  uint8_t frame[320];
+  uint8_t frame[320];  // login only; the snap builds its own
   size_t frameLen = Dvrip::buildFrame(Dvrip::kMsgLogin, loginJson, /*session=*/0,
                                        frame, sizeof(frame));
   if (frameLen == 0) {
@@ -103,12 +110,36 @@ bool CameraClient::grab(const Config& cfg, uint8_t channel,
     return false;
   }
 
-  char sessionIdHex[16];
   if (!Dvrip::sessionIdFromLogin(loginBodyBuf, sessionIdHex)) {
     Serial.println("camera: login response missing SessionID");
     tcp.stop();
     return false;
   }
+  return true;
+}
+
+} // namespace
+
+bool CameraClient::verify(const Config& cfg, const char* host) {
+  IoDeadline deadline(kGrabDeadlineMs);
+  deadline.arm(millis());
+  WiFiClient tcp;
+  char sessionIdHex[16];
+  if (!connectAndLogin(cfg, host, tcp, deadline, sessionIdHex)) return false;
+  tcp.stop();
+  return true;
+}
+
+bool CameraClient::grab(const Config& cfg, const char* host, uint8_t channel,
+                         std::vector<uint8_t>& out) {
+  IoDeadline deadline(kGrabDeadlineMs);
+  deadline.arm(millis());
+
+  WiFiClient tcp;
+  char sessionIdHex[16];
+  if (!connectAndLogin(cfg, host, tcp, deadline, sessionIdHex)) return false;
+  uint8_t frame[320];
+  size_t frameLen;
   uint32_t sessionId = (uint32_t)strtoul(sessionIdHex, nullptr, 16);
 
   char snapJson[160];
@@ -155,4 +186,11 @@ bool CameraClient::grab(const Config& cfg, uint8_t channel,
   }
 
   return true;
+}
+
+bool CameraClient::portOpen(const char* host, uint16_t port, int32_t timeoutMs) {
+  WiFiClient tcp;
+  const bool ok = tcp.connect(host, port, timeoutMs);
+  tcp.stop();
+  return ok;
 }

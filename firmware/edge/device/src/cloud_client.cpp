@@ -974,6 +974,27 @@ void CloudClient::reportOtaStatus(const char* status, const char* version,
                 ok ? "ok" : "FAILED", dataClient_->lastError().code());
 }
 
+bool CloudClient::reportNvrStatus(const char* status, const char* host,
+                                  const char* from) {
+  if (!isReady()) return false;
+  if (!openDataClient()) return false;
+
+  JsonDocument doc;
+  doc["status"] = status;
+  doc["host"] = host ? host : "";
+  if (from && from[0]) doc["from"] = from;
+  doc["at"] = (uint64_t)time(nullptr) * 1000ULL;
+  String json;
+  serializeJson(doc, json);
+
+  String path = String("/") + projectId_ + "/state/nvr";
+  object_t payload(json.c_str());
+  bool ok = database_.set<object_t>(*dataClient_, path, payload);
+  Serial.printf("cloud: reportNvrStatus %s %s %s (code %d)\n", status,
+                host ? host : "", ok ? "ok" : "FAILED", dataClient_->lastError().code());
+  return ok;
+}
+
 bool CloudClient::reportEvent(const char* rfId, const char* event, bool batteryLow, int rssi,
                               const char* value, uint64_t tsMs) {
   if (!isReady()) return false;  // no buffering v1 — drop if not connected/authed

@@ -11,6 +11,7 @@
 #include "eeprom_store.h"
 #include "fw_version.h"
 #include "kerui_event.h"
+#include "nvr_locator.h"
 #include "local_web_server.h"
 #include "ota_updater.h"
 #include "provision_store.h"
@@ -190,6 +191,12 @@ uint64_t lastTriggerTs = 0;
 // NVR down, judge error, lost upload) ends with the siren sounding late
 // rather than never — see Config::sirenHoldSec.
 unsigned long pendingSirenDeadlineMs = 0;
+
+// Finds the NVR again if its address changes — see nvr_locator.h.
+NvrLocator nvrLocator;
+
+// Capture disabled (nm 0) means no NVR to look after.
+static const char* nvrHostToWatch() { return config.nvrMode != 0 ? config.nvrHost : ""; }
 unsigned long lastHeartbeatMs = 0;
 static constexpr unsigned long kHeartbeatIntervalMs = 10000UL;
 
@@ -463,10 +470,12 @@ void handleSensorEvent(const char* familyId, const char* rfId, const char* event
       // unfed — only the SUM across channels was the risk, and that sum is
       // now fed through on every step.
       uint8_t uploaded = 0;
+      bool grabbedAny = false;
       for (uint8_t c = 0; c < channelCount; c++) {
         platformFeedWatchdog();
         std::vector<uint8_t> buf;
-        if (!CameraClient::grab(config, channels[c], buf)) continue;
+        if (!CameraClient::grab(config, nvrLocator.effectiveHost(), channels[c], buf)) continue;
+        grabbedAny = true;
         platformFeedWatchdog();
         if (cloudClient.uploadSnapshot(rfId, snapshotTs, channels[c],
                                        buf.data(), buf.size())) {
@@ -478,6 +487,7 @@ void handleSensorEvent(const char* familyId, const char* rfId, const char* event
       // single trigger in the meantime — the next normal-cadence trigger
       // after the cooldown gets another try regardless.
       lastCaptureMs[sensorIndex] = now;
+      if (channelCount > 0) nvrLocator.onGrabResult(grabbedAny, millis());
       Serial.printf("[camera] %s capture attempt: %u/%u channel(s) uploaded\n",
                     familyId, uploaded, channelCount);
     }
@@ -777,6 +787,7 @@ void applyPendingConfigUpdate() {
   }
   config = newConfig;
   alarmState.setConfig(config);
+  nvrLocator.setConfigured(nvrHostToWatch(), millis());
   // Keep the siren's copy of the preference current, or a disarm would still
   // emit its ack beep after the user switched the siren off in the UI.
   siren.setEnabled(config.sirenEnabled);
@@ -1159,6 +1170,7 @@ void startAlarm() {
   }
   config.armed = armed;
   alarmState.setConfig(config);
+  nvrLocator.setConfigured(nvrHostToWatch(), millis());
 
   bool radioReady = cc1101.begin(kCc1101CsPin, kCc1101Gdo0Pin);
   if (!radioReady) {
@@ -1230,6 +1242,63 @@ void onNormalOperation() {
 // refused while the siren is sounding or held, or an entry delay is counting
 // down — those live only in RAM and a reboot would silently drop them.
 __attribute__((noinline))
+// Last octet of a dotted IPv4 string, or 0 for a hostname / anything else.
+static uint8_t lastOctet(const char* host) {
+  IPAddress ip;
+  return ip.fromString(host) ? ip[3] : 0;
+}
+
+// One NvrLocator step per loop(): a probe (connect + login, ~tens of ms on a
+// healthy NVR, <=1s connect timeout on a dead one) or ONE scan address
+// (kScanConnectMs when empty). A full /24 sweep is ~40s spread across loop
+// iterations, so RF decode and the siren keep running throughout.
+static constexpr int32_t kScanConnectMs = 150;
+static constexpr unsigned long kNvrReportRetryMs = 30000;
+unsigned long lastNvrReportAttemptMs = 0;
+
+__attribute__((noinline))
+void tickNvrLocator(unsigned long now) {
+  const bool busy = siren.isActive() || pendingSirenDeadlineMs != 0 ||
+                    alarmState.isEntryDelayPending() || otaUpdater.active() ||
+                    WiFi.status() != WL_CONNECTED;
+  switch (nvrLocator.next(now, busy)) {
+    case NvrLocator::Action::Probe: {
+      platformFeedWatchdog();
+      const bool ok = CameraClient::verify(config, nvrLocator.effectiveHost());
+      Serial.printf("[nvr] probe %s: %s\n", nvrLocator.effectiveHost(), ok ? "ok" : "FAILED");
+      nvrLocator.onProbeResult(ok, millis(), WiFi.localIP()[3],
+                               lastOctet(nvrLocator.effectiveHost()));
+      break;
+    }
+    case NvrLocator::Action::ScanNext: {
+      IPAddress ip = WiFi.localIP();
+      ip[3] = nvrLocator.scanOctet();
+      char host[16];
+      snprintf(host, sizeof(host), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+      platformFeedWatchdog();
+      bool verified = false;
+      if (CameraClient::portOpen(host, config.nvrPort, kScanConnectMs)) {
+        platformFeedWatchdog();
+        verified = CameraClient::verify(config, host);
+        Serial.printf("[nvr] scan %s: port open, login %s\n", host, verified ? "ok" : "rejected");
+      }
+      nvrLocator.onScanResult(verified, host, millis());
+      break;
+    }
+    case NvrLocator::Action::None:
+      break;
+  }
+
+  NvrLocator::Report r;
+  if (nvrLocator.pendingReport(&r) && cloudClient.isReady() &&
+      (lastNvrReportAttemptMs == 0 || now - lastNvrReportAttemptMs >= kNvrReportRetryMs)) {
+    lastNvrReportAttemptMs = now;
+    if (cloudClient.reportNvrStatus(nvrStatusName(r.status), r.host, r.from)) {
+      nvrLocator.reportDelivered();
+    }
+  }
+}
+
 void handleOta(unsigned long now) {
   // 1. Verify an image installed before this boot, or report its rollback.
   const bool healthy = cloudClient.isReady() && cloudClient.hasReceivedConfig();
@@ -1709,10 +1778,12 @@ void loop() {
     uint8_t channels[3] = {1, 2, 3};
     uint8_t channelCount = 3;
     uint8_t uploaded = 0;
+    bool grabbedAny = false;
     for (uint8_t c = 0; c < channelCount; c++) {
       platformFeedWatchdog();
       std::vector<uint8_t> buf;
-      if (!CameraClient::grab(config, channels[c], buf)) continue;
+      if (!CameraClient::grab(config, nvrLocator.effectiveHost(), channels[c], buf)) continue;
+      grabbedAny = true;
       platformFeedWatchdog();
       if (cloudClient.uploadSnapshot("MANUAL", captureCommandTs, channels[c],
                                      buf.data(), buf.size()))
@@ -1720,9 +1791,11 @@ void loop() {
     }
     Serial.printf("[camera] manual capture: %u/%u channel(s) uploaded\n",
                   uploaded, channelCount);
+    nvrLocator.onGrabResult(grabbedAny, millis());
   }
 
   handleOta(now);
+  tickNvrLocator(millis());
 
   // Not while the portal is up: it owns port 80, and onNormalOperation()
   // starts this server only once the portal closes.
