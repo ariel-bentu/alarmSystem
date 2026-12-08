@@ -198,12 +198,14 @@ const DEFAULT_DECISION_MODEL = "gemini-decision-1";
 
 /**
  * p(person) at or above this is a breach. Picked from this project's own
- * frames (2026-12-08): empty scenes — night IR, lens blobs, insects — scored
- * 0.10-0.26 and every frame with a person on the property 0.93-0.96. A
- * pedestrian on the street beyond the wall scored 0.26, so 0.5 sits in the
- * empty middle of that gap. Revisit with more night-time positives.
+ * frames (2026-12-08). Empty scenes (night, lens blobs, insects) scored
+ * 0.08-0.39, the 0.39 being a pedestrian on the street beyond the wall.
+ * Daylight people scored 0.95, but people after dark (streetlit, 17:52) only
+ * 0.54-0.87, the low end being just feet at the frame edge. Was 0.5; lowered
+ * to 0.45 for headroom on that low end, since a miss costs more than a
+ * needless siren. Deep-night IR positives still untested.
  */
-export const DECISION_BREACH_THRESHOLD = 0.5;
+export const DECISION_BREACH_THRESHOLD = 0.45;
 
 /**
  * The Decisions API takes a typed question and returns a calibrated

@@ -414,14 +414,16 @@ nothing with one.
 **Decisions API judge + hold fast-poll (2026-12-08) — DEPLOYED, OTA
 installed `2026.12.08-1459-64866a7` (verified `ok`).** `judgeProvider:
 "gemini-decision"` (`DecisionJudge`, `gemini-decision-1`, same Gemini key)
-scores p(person) and calls breach at ≥ `DECISION_BREACH_THRESHOLD` 0.5. It
+scores p(person) and calls breach at ≥ `DECISION_BREACH_THRESHOLD` 0.45. It
 is now the live provider. Measured on this project's frames: median 0.6s vs
 1.3s, ~580 vs ~1,230 tokens at a third of the price ($0.10/1M, no output).
 Empty frames scored 0.08–0.39 (a pedestrian on the street beyond the wall was
 the 0.39), people 0.95–0.96. **`resolution: "low"` on purpose**: high scored a
-lens blob 0.88. It gives no reasoning, so `aiNote` shows `p=…`. Only ~4
-positive frames, all daylight. **Collect night-IR positives before trusting
-0.5.** Switching back is a dropdown (Camera tab).
+lens blob 0.88. It gives no reasoning, so `aiNote` shows `p=…`. **After dark
+(streetlit, 17:52, 4 manual captures) people scored only 0.54–0.87**, the low
+end being feet alone at the frame edge, so the threshold went 0.5 → 0.45. The
+old LLM judge missed 3 of those 4 ("only bicycles"). Deep-night IR positives
+are still untested. Switching back is a dropdown (Camera tab).
 
 The bigger speed win was firmware: the 1s poll applied only while the siren
 SOUNDED, so during a `sirenHoldSec` hold `commands/fp` was read every **10s**
