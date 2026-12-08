@@ -262,7 +262,7 @@ export async function handleSnapshotUpload(
   const providerKey =
     project.judgeProvider === "claude"
       ? keys.anthropic
-      : project.judgeProvider === "gemini"
+      : project.judgeProvider === "gemini" || project.judgeProvider === "gemini-decision"
         ? keys.gemini
         : undefined;
   if (!providerKey) {

@@ -194,6 +194,111 @@ export class GeminiJudge implements SnapshotJudge {
   }
 }
 
+const DEFAULT_DECISION_MODEL = "gemini-decision-1";
+
+/**
+ * p(person) at or above this is a breach. Picked from this project's own
+ * frames (2026-12-08): empty scenes — night IR, lens blobs, insects — scored
+ * 0.10-0.26 and every frame with a person on the property 0.93-0.96. A
+ * pedestrian on the street beyond the wall scored 0.26, so 0.5 sits in the
+ * empty middle of that gap. Revisit with more night-time positives.
+ */
+export const DECISION_BREACH_THRESHOLD = 0.5;
+
+/**
+ * The Decisions API takes a typed question and returns a calibrated
+ * probability instead of generated text. The model never sees the question
+ * KEY, so the instructions carry the whole question. The criteria name the
+ * known false-positive sources explicitly — lens artifacts are what this
+ * project's false alarms actually were.
+ */
+const DECISION_QUESTION = {
+  type: "noul",
+  instructions:
+    "Is a person (or any part of a human body) visible anywhere in this security " +
+    "camera frame? The frame may contain two stacked views from the same camera.",
+  criteria: {
+    true_description: "A human or part of a human is visible",
+    false_description:
+      "No human is visible; only empty scenery, lights, insects, lens glare, " +
+      "animals, vehicles or shadows",
+  },
+};
+
+/** Context the LLM judges get from buildPrompt(), as Decisions input text. */
+export function buildDecisionContext(ctx: JudgeContext): string {
+  return (
+    `Home security camera frame from sensor "${ctx.sensorName}" (${
+      ctx.cameraName ? `camera "${ctx.cameraName}"` : `camera ${ctx.channel}`
+    }), captured during ${ctx.timeOfDay}, while the system is ` +
+    `${ctx.armed ? "armed" : "disarmed"}. Scene notes from the homeowner ` +
+    `(known quirks, not people): ${ctx.prompt || "(none)"}`
+  );
+}
+
+/**
+ * Judge backed by the Gemini Decisions API (`gemini-decision-1`). Uses the
+ * same Gemini API key as GeminiJudge. Chosen over generateContent for speed
+ * (~0.6s vs ~1.3s median, measured 2026-12-08 on this project's frames), cost
+ * (~580 vs ~1,230 tokens, at a third of the price) and a tunable probability
+ * instead of an opaque verdict. It gives no reasoning, so `reason` carries
+ * the probability, which is more useful for tuning the threshold anyway.
+ *
+ * `resolution: "low"`: high resolution was both slower and worse here — it
+ * scored a lens blob 0.88 "person".
+ *
+ * Same FAIL-SAFE contract as the other judges: any error, non-200, or missing
+ * or non-numeric probability resolves to `breach`.
+ */
+export class DecisionJudge implements SnapshotJudge {
+  private readonly apiKey: string;
+  private readonly model: string;
+
+  constructor(apiKey: string, model?: string) {
+    this.apiKey = apiKey;
+    this.model = model || DEFAULT_DECISION_MODEL;
+  }
+
+  async judge(jpeg: Buffer, ctx: JudgeContext): Promise<{ verdict: Verdict; reason: string }> {
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": this.apiKey },
+        body: JSON.stringify({
+          model: this.model,
+          input: [
+            { type: "text", text: buildDecisionContext(ctx) },
+            {
+              type: "image",
+              data: jpeg.toString("base64"),
+              mime_type: "image/jpeg",
+              resolution: "low",
+            },
+          ],
+          questions: { person: DECISION_QUESTION },
+        }),
+      });
+
+      if (!res.ok) {
+        console.error(`DecisionJudge: HTTP ${res.status} from ${this.model}`);
+        return FAIL_SAFE;
+      }
+
+      const body = (await res.json()) as { answers?: { person?: { noul?: unknown } } };
+      const p = body.answers?.person?.noul;
+      if (typeof p !== "number" || !Number.isFinite(p)) return FAIL_SAFE;
+
+      const breach = p >= DECISION_BREACH_THRESHOLD;
+      return {
+        verdict: breach ? "breach" : "safe",
+        reason: `${breach ? "person likely" : "no person"} (p=${p.toFixed(2)})`,
+      };
+    } catch {
+      return FAIL_SAFE;
+    }
+  }
+}
+
 /**
  * Picks the judge for a project's configured provider. Returns NullJudge for
  * an unknown/disabled provider OR when the selected provider has no key —
@@ -209,6 +314,9 @@ export function judgeFor(
   }
   if (provider === "gemini" && keys.gemini) {
     return new GeminiJudge(keys.gemini, model);
+  }
+  if (provider === "gemini-decision" && keys.gemini) {
+    return new DecisionJudge(keys.gemini, model);
   }
   return new NullJudge();
 }

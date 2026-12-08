@@ -326,6 +326,7 @@ export default function CameraTab() {
               <option value="null">{t("cfg.camera.judgeProviderOff")}</option>
               <option value="claude">{t("cfg.camera.judgeProviderClaude")}</option>
               <option value="gemini">{t("cfg.camera.judgeProviderGemini")}</option>
+              <option value="gemini-decision">{t("cfg.camera.judgeProviderDecision")}</option>
             </select>
             {nvrMode === "capture+judge" && judgeProvider === "null" && (
               <p className="banner banner--warn">
@@ -352,7 +353,9 @@ export default function CameraTab() {
               placeholder={
                 judgeProvider === "gemini"
                   ? t("cfg.camera.judgeModelPlaceholderGemini")
-                  : t("cfg.camera.judgeModelPlaceholder")
+                  : judgeProvider === "gemini-decision"
+                    ? t("cfg.camera.judgeModelPlaceholderDecision")
+                    : t("cfg.camera.judgeModelPlaceholder")
               }
             />
           </div>

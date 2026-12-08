@@ -330,6 +330,7 @@ export const he: Record<TranslationKey, string> = {
   "cfg.camera.judgeProviderOff": "כבוי",
   "cfg.camera.judgeProviderClaude": "Claude",
   "cfg.camera.judgeProviderGemini": "Gemini",
+  "cfg.camera.judgeProviderDecision": "Gemini Decisions",
   "cfg.camera.judgeRequiredWarn":
     "צילום + שיפוט AI מחייב ספק שיפוט — אחרת כל הפעלה בזמן דריכה תיכשל בבטחה להתראת חדירה.",
   "cfg.camera.judgeKeyHint":
@@ -337,6 +338,7 @@ export const he: Record<TranslationKey, string> = {
   "cfg.camera.judgeModel": "מודל השיפוט",
   "cfg.camera.judgeModelPlaceholder": "claude-sonnet-5",
   "cfg.camera.judgeModelPlaceholderGemini": "gemini-3.5-flash-lite",
+  "cfg.camera.judgeModelPlaceholderDecision": "gemini-decision-1",
   "cfg.camera.judgePrompt": "הנחיית השיפוט",
   "cfg.camera.judgePromptPlaceholder": "תארו מה נחשב חדירה בתמונה הזו…",
   "cfg.camera.saved": "נשמר.",

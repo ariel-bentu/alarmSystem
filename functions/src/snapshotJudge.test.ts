@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { NullJudge, judgeFor, ClaudeJudge, GeminiJudge } from "./snapshotJudge";
+import {
+  NullJudge, judgeFor, ClaudeJudge, GeminiJudge, DecisionJudge, DECISION_BREACH_THRESHOLD,
+} from "./snapshotJudge";
 
 const mockParse = vi.fn();
 
@@ -262,5 +264,74 @@ describe("GeminiJudge", () => {
     await new GeminiJudge("AQ-test-key", "gemini-flash-latest").judge(JPEG, ctx);
 
     expect(fetchMock.mock.calls[0][0]).toContain("gemini-flash-latest");
+  });
+});
+
+describe("judgeFor gemini-decision", () => {
+  it("returns DecisionJudge on the gemini key", () => {
+    expect(judgeFor("gemini-decision", { gemini: "AQ-test-key" }, undefined)).toBeInstanceOf(DecisionJudge);
+  });
+  it("returns NullJudge without a gemini key", () => {
+    expect(judgeFor("gemini-decision", { anthropic: "sk" }, undefined)).toBeInstanceOf(NullJudge);
+  });
+});
+
+describe("DecisionJudge", () => {
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  function reply(noul: unknown, ok = true, status = 200) {
+    return {
+      ok,
+      status,
+      json: async () => ({ answers: { person: { type: "noul", noul, confidence: 0.9 } } }),
+    };
+  }
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is safe below the threshold and reports the probability", async () => {
+    fetchMock.mockResolvedValue(reply(0.18));
+    expect(await new DecisionJudge("AQ-test-key").judge(JPEG, ctx)).toEqual({
+      verdict: "safe",
+      reason: "no person (p=0.18)",
+    });
+  });
+
+  it("is a breach at or above the threshold", async () => {
+    fetchMock.mockResolvedValue(reply(DECISION_BREACH_THRESHOLD));
+    expect((await new DecisionJudge("AQ-test-key").judge(JPEG, ctx)).verdict).toBe("breach");
+  });
+
+  it("fails safe to breach on non-200, missing answer, non-number, or throw", async () => {
+    const j = new DecisionJudge("AQ-test-key");
+    fetchMock.mockResolvedValueOnce(reply(0.1, false, 429));
+    expect((await j.judge(JPEG, ctx)).verdict).toBe("breach");
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ answers: {} }) });
+    expect((await j.judge(JPEG, ctx)).verdict).toBe("breach");
+    fetchMock.mockResolvedValueOnce(reply("0.1"));
+    expect((await j.judge(JPEG, ctx)).verdict).toBe("breach");
+    fetchMock.mockRejectedValueOnce(new Error("network"));
+    expect((await j.judge(JPEG, ctx)).verdict).toBe("breach");
+  });
+
+  it("sends the image at low resolution with the key in a header, not the URL", async () => {
+    fetchMock.mockResolvedValue(reply(0.1));
+    await new DecisionJudge("AQ-test-key").judge(JPEG, ctx);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+    expect(init.headers["x-goog-api-key"]).toBe("AQ-test-key");
+    const body = JSON.parse(init.body);
+    expect(body.model).toBe("gemini-decision-1");
+    const image = body.input.find((b: { type: string }) => b.type === "image");
+    expect(image).toMatchObject({ mime_type: "image/jpeg", resolution: "low" });
+    expect(body.input[0].text).toContain(ctx.prompt);
+    expect(body.questions.person.type).toBe("noul");
   });
 });

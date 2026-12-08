@@ -336,6 +336,7 @@ export const en = {
   "cfg.camera.judgeProviderOff": "Off",
   "cfg.camera.judgeProviderClaude": "Claude",
   "cfg.camera.judgeProviderGemini": "Gemini",
+  "cfg.camera.judgeProviderDecision": "Gemini Decisions",
   "cfg.camera.judgeRequiredWarn":
     "Capture + AI judge requires a judge provider — otherwise every armed trigger fails safe to a breach alert.",
   "cfg.camera.judgeKeyHint":
@@ -343,6 +344,7 @@ export const en = {
   "cfg.camera.judgeModel": "Judge model",
   "cfg.camera.judgeModelPlaceholder": "claude-sonnet-5",
   "cfg.camera.judgeModelPlaceholderGemini": "gemini-3.5-flash-lite",
+  "cfg.camera.judgeModelPlaceholderDecision": "gemini-decision-1",
   "cfg.camera.judgePrompt": "Judge prompt",
   "cfg.camera.judgePromptPlaceholder":
     "Describe what should count as a breach in this snapshot…",

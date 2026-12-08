@@ -362,7 +362,8 @@ export interface Project {
   // Judge provider for alarm-cause analysis. Optional: absent means no judgment.
   // The API key is NOT here — it lives in the server-only `config/judge` doc
   // (see judgeConfig.ts), because this project doc is member-readable.
-  judgeProvider?: "claude" | "gemini" | "null";
+  // "gemini-decision" = the Gemini Decisions API, same key as "gemini".
+  judgeProvider?: "claude" | "gemini" | "gemini-decision" | "null";
   // LLM model for judging. Optional: absent uses the provider's default.
   judgeModel?: string;
   // Custom prompt for judge context. Optional: uses default when absent.

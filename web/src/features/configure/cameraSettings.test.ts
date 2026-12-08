@@ -107,6 +107,20 @@ describe("validateNvrSettings", () => {
     }
   });
 
+  it("accepts gemini-decision as a judge provider", () => {
+    const r = validateNvrSettings({
+      nvrMode: "capture+judge",
+      nvrPort: 34567,
+      captureCooldownSec: 45,
+      snapshotRetentionDays: 14,
+      judgeProvider: "gemini-decision",
+    });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.value.judgeProvider).toBe("gemini-decision");
+    }
+  });
+
   it("rejects an unknown judge provider", () => {
     const r = validateNvrSettings({
       nvrMode: "capture+judge",
