@@ -432,9 +432,21 @@ after the trigger (2.6–4.2s NVR grab + upload, the rest the function), so with
 
 ⚠️ **The NVR changed IP after the 2026-11-19 outage (DHCP) and no capture
 worked from ~11-25 to 12-08 — the judge was blind, silently.** A capture
-failure only reaches serial. `nvrHost` was corrected. Still open: a DHCP
-reservation on the router, and a `doSchedule` row that does a daily manual
-capture and alerts when the expected channels don't arrive.
+failure only reaches serial. `nvrHost` was corrected, and the same day a guard
+was added: **`NvrLocator` (firmware, `nvr_locator.h`, native-tested) + `onNvrStatus`
+(cloud)**. The device probes the NVR (connect + DVRIP login) 60s after boot,
+every 10 min, and right after a failed grab. Two failures in a row (30s apart)
+start a sweep of its own /24, one address per `loop()` step (150ms connect),
+that accepts a host only on a successful LOGIN. **Found** → it uses the host
+from RAM at once and writes `state/nvr = {status:"moved", host, from}`;
+`onNvrStatus` rewrites Firestore `nvrHost` (only if it still equals `from`)
+and sends a `loud` notice. **Not found** → `unreachable`, a loud alert, and a
+rescan every 30 min. Recovery → a quiet notice. `state/nvr` is written only on
+a status CHANGE. **Live-tested 2026-12-08** by setting `nvrHost` to the old
+address: it healed in ~110s, cloud config included. The `unreachable` path is
+not hardware-tested (needs the NVR unplugged). Grab connect timeout is now 1s
+instead of the 3s default, which a dead host cost per channel on every trigger.
+A DHCP reservation on the router is still the real fix.
 
 **Portal no longer a dead end + armed-while-offline warning (2026-11-22).**
 A grid outage on 2026-11-19 left the device **powered but fully dead for
