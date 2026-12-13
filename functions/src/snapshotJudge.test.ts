@@ -334,4 +334,56 @@ describe("DecisionJudge", () => {
     expect(body.input[0].text).toContain(ctx.prompt);
     expect(body.questions.person.type).toBe("noul");
   });
+  describe("observeScores", () => {
+    const REF = Buffer.from([0xff, 0xd8, 0x01]);
+    const answers = (a: Record<string, number>) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        answers: Object.fromEntries(Object.entries(a).map(([k, v]) => [k, { type: "noul", noul: v }])),
+      }),
+    });
+    const bodies = () => fetchMock.mock.calls.map((c) => JSON.parse(c[1].body));
+
+    it("asks person + outdoor on the frame alone, and outdoor again after the reference", async () => {
+      fetchMock.mockImplementation(async (_u: string, init: { body: string }) =>
+        JSON.parse(init.body).questions.person
+          ? answers({ person: 0.8, outdoor: 0.1 })
+          : answers({ outdoor: 0.12 })
+      );
+      expect(await new DecisionJudge("k").observeScores(JPEG, ctx, REF)).toEqual({
+        person: 0.8, outdoor: 0.1, outdoorRef: 0.12,
+      });
+      const withRef = bodies().find((b) => !b.questions.person);
+      const images = withRef.input.filter((b: { type: string }) => b.type === "image");
+      // Reference FIRST, current frame second — the question says so.
+      expect(images.map((i: { data: string }) => i.data)).toEqual([
+        REF.toString("base64"), JPEG.toString("base64"),
+      ]);
+      expect(withRef.questions.outdoor.instructions).toMatch(/^Two frames from the same fixed camera/);
+    });
+
+    it("makes one call and reports outdoorRef null without a reference", async () => {
+      fetchMock.mockResolvedValue(answers({ person: 0.2, outdoor: 0.1 }));
+      expect(await new DecisionJudge("k").observeScores(JPEG, ctx, null)).toEqual({
+        person: 0.2, outdoor: 0.1, outdoorRef: null,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("is null when the main call fails, and keeps it when only the reference call fails", async () => {
+      fetchMock.mockResolvedValue(reply(0.1, false, 500));
+      expect(await new DecisionJudge("k").observeScores(JPEG, ctx, REF)).toBeNull();
+
+      fetchMock.mockReset();
+      fetchMock.mockImplementation(async (_u: string, init: { body: string }) =>
+        JSON.parse(init.body).questions.person
+          ? answers({ person: 0.3, outdoor: 0.2 })
+          : Promise.reject(new Error("network"))
+      );
+      expect(await new DecisionJudge("k").observeScores(JPEG, ctx, REF)).toEqual({
+        person: 0.3, outdoor: 0.2, outdoorRef: null,
+      });
+    });
+  });
 });

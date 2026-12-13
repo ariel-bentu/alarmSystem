@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleSnapshotUpload, SnapshotUploadDeps } from "./onSnapshotUploaded";
 import { judgeFor } from "./snapshotJudge";
 import type { JudgeKeys } from "./judgeConfig";
@@ -1065,6 +1065,87 @@ describe("handleSnapshotUpload", () => {
         expect(camDoc(fs)?.snapshots).toHaveLength(1);
         expect(camDoc(fs)?.aiNote).toBeUndefined();
       }
+    });
+    describe("Decisions judge: live + outdoor + reference scores", () => {
+      const DECISION = { nvrMode: "capture+judge", cameraTrigger: "observe", judgeProvider: "gemini-decision" };
+      // TS is 18:06 in Jerusalem, so the night reference applies.
+      const REF_OBJ = `${PROJECT_ID}/snapshots/MANUAL/1695000000000/ch3.jpg`;
+      const fetchMock = vi.fn();
+      const answers = (a: Record<string, number>) => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          answers: Object.fromEntries(Object.entries(a).map(([k, v]) => [k, { type: "noul", noul: v }])),
+        }),
+      });
+      beforeEach(() => {
+        fetchMock.mockReset();
+        vi.stubGlobal("fetch", fetchMock);
+        fetchMock.mockImplementation(async (_u: string, init: { body: string }) =>
+          JSON.parse(init.body).questions.person
+            ? answers({ person: 0.9, outdoor: 0.1 })
+            : answers({ outdoor: 0.15 })
+        );
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      it("records all three scores, the verdict from the live question", async () => {
+        const { deps, fs, rtdb } = makeDeps({ project: { ...DECISION }, judgeKeys: { gemini: "AQ" } });
+        fs._store.set(`projects/${PROJECT_ID}/judgeRefs/night_ch3`, { objectName: REF_OBJ, ts: 1695000000000, p: 0.1 });
+
+        await handleSnapshotUpload(deps, camObject(3));
+
+        expect(deps.downloadJpeg).toHaveBeenCalledWith(PROJECT_ID, REF_OBJ);
+        const doc = camDoc(fs);
+        expect(doc?.aiNote).toBe("observe (AI): person — camera 3 — p=0.90 outdoor=0.10 withRef=0.15");
+        expect(doc?.observeScores).toEqual({
+          person: 0.9, outdoor: 0.1, outdoorRef: 0.15, refSlot: "night", refTs: 1695000000000,
+        });
+        expect(deps.notify).not.toHaveBeenCalled();
+        expect(rtdb._store.get(`${PROJECT_ID}/commands/fp`)).toBeUndefined();
+      });
+
+      it("still scores without a reference", async () => {
+        const { deps, fs } = makeDeps({ project: { ...DECISION }, judgeKeys: { gemini: "AQ" } });
+        await handleSnapshotUpload(deps, camObject(1));
+        expect(camDoc(fs)?.aiNote).toBe("observe (AI): person — camera 1 — p=0.90 outdoor=0.10 withRef=none");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      it("a scheduled reference capture is stored if empty and leaves no timeline row", async () => {
+        fetchMock.mockImplementation(async () => answers({ person: 0.1, outdoor: 0.1 }));
+        const { deps, fs } = makeDeps({ project: { ...DECISION }, judgeKeys: { gemini: "AQ" } });
+        fs._store.set(`projects/${PROJECT_ID}/judgeRefs/request`, { at: TS, slot: "day" });
+        const obj = `${PROJECT_ID}/snapshots/MANUAL/${TS}/ch2.jpg`;
+
+        await handleSnapshotUpload(deps, obj);
+
+        expect(fs._store.get(`projects/${PROJECT_ID}/judgeRefs/day_ch2`)).toEqual({ objectName: obj, ts: TS, p: 0.1 });
+        expect(fs._store.get(`projects/${PROJECT_ID}/timeline/MANUAL_${TS}`)).toBeUndefined();
+      });
+
+      it("a reference candidate with a person keeps the previous reference", async () => {
+        const { deps, fs } = makeDeps({ project: { ...DECISION }, judgeKeys: { gemini: "AQ" } });
+        fs._store.set(`projects/${PROJECT_ID}/judgeRefs/request`, { at: TS, slot: "day" });
+        fs._store.set(`projects/${PROJECT_ID}/judgeRefs/day_ch2`, { objectName: "old", ts: 1, p: 0.1 });
+
+        await handleSnapshotUpload(deps, `${PROJECT_ID}/snapshots/MANUAL/${TS}/ch2.jpg`);
+
+        expect(fs._store.get(`projects/${PROJECT_ID}/judgeRefs/day_ch2`)).toEqual({ objectName: "old", ts: 1, p: 0.1 });
+      });
+
+      it("the user's own manual capture is a normal timeline row, never a reference", async () => {
+        const { deps, fs } = makeDeps({ project: { ...DECISION }, judgeKeys: { gemini: "AQ" } });
+        fs._store.set(`projects/${PROJECT_ID}/judgeRefs/request`, { at: TS - 1000, slot: "day" });
+
+        await handleSnapshotUpload(deps, `${PROJECT_ID}/snapshots/MANUAL/${TS}/ch2.jpg`);
+
+        expect(fs._store.get(`projects/${PROJECT_ID}/timeline/MANUAL_${TS}`)?.sensorName).toBe("Manual capture");
+        expect(fs._store.has(`projects/${PROJECT_ID}/judgeRefs/day_ch2`)).toBe(false);
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
     });
   });
 });

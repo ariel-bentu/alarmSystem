@@ -77,3 +77,39 @@ NVR).
 Pull every `CAM` timeline row: events per night per camera, judge p
 distribution, and eyeball the frames. Then decide on `cameraTrigger:
 "alert"` (and its severity).
+
+## Mid-week findings and the scoring experiment (2026-12-13/14)
+
+**Days 1-5:** 18 events, all camera 1. Its lower lens looks through the
+living-room glass door: all 10 "person" verdicts were the family indoors,
+and several "no person" frames show the TV on. Alerting on that would have
+been 10 false alarms in 5 nights and no real ones. Cameras 2 and 3 never fired.
+
+Two ideas tested offline on the 55 frames still in Storage (the rest had
+expired), Decisions judge:
+
+| Frames | "any person" | outdoor only | outdoor + reference |
+|---|---|---|---|
+| Family indoors via glass (10) | 0.49-0.90 | <= 0.21 | <= 0.24 |
+| Day, people in garden (3) | 0.94-0.96 | 0.95-0.97 | 0.95-0.96 |
+| Night, person at the gate (4) | 0.43-0.67 | 0.45-0.63 | 0.68-0.86 |
+| Empty | <= 0.37 | <= 0.20 | <= 0.24 |
+
+- **Outdoor only** (`OUTDOOR_QUESTION`): a person outside the house, gate and
+  walls included; people seen through glass and TV ignored. A stricter
+  version that also excluded "beyond the boundary wall" missed 3 of 4 gate
+  frames (the person stands on the wall line).
+- **Reference**: an empty frame of the same camera in similar light shown
+  first. The night reference was minutes old in that test, which flatters it.
+
+**Now running (observe-only, cloud only):** every CAM frame judged by the
+Decisions judge records all three scores — `aiNote` `p=… outdoor=… withRef=…`
+and the `observeScores` field. The badge still follows the live "any person"
+question. References (`judgeReference.ts`): `doSchedule` requests a capture
+at 13:00 (day) and 02:00 (night); the upload whose ts equals the request's
+`at` is scored and stored as `judgeRefs/{slot}_ch{N}` only if p(person) < 0.25.
+Day/night split is local 06:00-16:59; coarse, and dusk is not its own slot.
+Sensor-triggered judging is unchanged: a "safe" there can cancel a held
+siren, and an outdoor-only question would call a burglar already inside safe.
+
+Snapshot retention raised 14 → 60 days for the evaluation; put it back after.

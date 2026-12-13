@@ -26,6 +26,8 @@ import { deadSensorCheck } from "./deadSensorCheck";
 import { checkDeviceLiveness } from "./deviceLiveness";
 import { snapshotCleanup } from "./snapshotCleanup";
 import { sweepPendingAlarms } from "./pendingAlarmSweep";
+import { requestReferenceCaptures } from "./judgeReference";
+import { db, rtdb } from "./admin";
 
 const TIME_ZONE = "Asia/Jerusalem";
 
@@ -75,6 +77,23 @@ const schedules: ScheduledTask[] = [
     hour: 12,
     weekDay: "*",
     callback: snapshotCleanup,
+  },
+  {
+    // Experimental, observe-only: empty reference frames for the AI judge
+    // (judgeReference.ts). Only projects running the camera-trigger observe
+    // experiment on the Decisions judge are asked; nothing else changes.
+    desc: "AI judge day reference capture",
+    min: 0,
+    hour: 13,
+    weekDay: "*",
+    callback: () => requestReferenceCaptures({ db, rtdb }, "day", Date.now()),
+  },
+  {
+    desc: "AI judge night reference capture",
+    min: 0,
+    hour: 2,
+    weekDay: "*",
+    callback: () => requestReferenceCaptures({ db, rtdb }, "night", Date.now()),
   },
 ];
 

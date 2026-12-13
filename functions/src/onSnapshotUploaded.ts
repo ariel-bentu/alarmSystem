@@ -105,7 +105,13 @@ import { Project, Rule, Sensor } from "./types";
 import { causeFamilyOf, familyIdOf } from "./keruiEvent";
 import { sensorFamilyId } from "./sensorFamily";
 import { parseCause, isCauseFresh } from "./alarmCause";
-import { judgeFor, JudgeContext, Verdict } from "./snapshotJudge";
+import {
+  judgeFor, JudgeContext, Verdict, DecisionJudge, DECISION_BREACH_THRESHOLD,
+} from "./snapshotJudge";
+import {
+  wantsReferences, pendingReferenceSlot, storeReferenceIfEmpty, loadReference,
+  referenceSlot, type RefSlot,
+} from "./judgeReference";
 import { loadJudgeKeys, type JudgeKeys } from "./judgeConfig";
 import { sendTelegramPhoto } from "./telegram";
 import { notify } from "./notify";
@@ -168,6 +174,16 @@ export async function handleSnapshotUpload(
     return;
   }
   const project = { id: projectSnap.id, ...projectSnap.data() } as Project;
+
+  // A reference frame doSchedule asked for (judgeReference.ts): score it,
+  // keep it if empty, and stop — it is not an event, so no timeline row.
+  if (rfId === "MANUAL" && wantsReferences(project)) {
+    const slot = await pendingReferenceSlot(deps.db, projectId, ts);
+    if (slot) {
+      await handleReferenceCapture(deps, project, slot, objectName, ts, channel);
+      return;
+    }
+  }
 
   // Resolve the sensor by FAMILY (same pattern as onSensorEvent.ts /
   // onAlarm.ts) — a snapshot's rfId is the full code the device/NVR path
@@ -519,23 +535,89 @@ async function observeCameraTrigger(
     return;
   }
   const jpeg = await deps.downloadJpeg(projectId, objectName);
-  const judge = judgeFor(project.judgeProvider, keys, project.judgeModel);
-  const hour = new Date(ts).getHours();
   const cameraName = project.cameraNames?.[String(channel)]?.trim() || undefined;
-  const { verdict, reason } = await judge.judge(jpeg, {
+  const camLabel = cameraName ?? `camera ${channel}`;
+  // Local light, not the function's UTC clock; the same split picks the reference.
+  const slot = referenceSlot(ts, project.timezone);
+  const ctx: JudgeContext = {
     sensorName: CAMERA_TRIGGER_NAME,
     channel,
     ...(cameraName ? { cameraName } : {}),
     armed: true,
-    timeOfDay: hour >= 6 && hour < 18 ? "day" : "night",
+    timeOfDay: slot,
     prompt: project.judgePrompt ?? "",
-  });
+  };
+
+  // Decisions judge: record the live question's verdict PLUS the two
+  // experimental scores (outdoor-only, outdoor-with-reference), so the
+  // observe week compares all three on the same real frames.
+  if (project.judgeProvider === "gemini-decision" && keys.gemini) {
+    const ref = await loadReference(deps, projectId, slot, channel);
+    const scores = await new DecisionJudge(keys.gemini, project.judgeModel).observeScores(
+      jpeg, ctx, ref?.jpeg
+    );
+    if (!scores) {
+      await timelineRef.update({ aiNote: `observe (AI): person — ${camLabel} — judge error (fail-safe)` });
+      return;
+    }
+    const f = (p: number) => p.toFixed(2);
+    const person = scores.person >= DECISION_BREACH_THRESHOLD;
+    await timelineRef.update({
+      aiNote:
+        `observe (AI): ${person ? "person" : "no person"} — ${camLabel} — ` +
+        `p=${f(scores.person)} outdoor=${f(scores.outdoor)} ` +
+        `withRef=${scores.outdoorRef === null ? "none" : f(scores.outdoorRef)}`,
+      observeScores: { ...scores, refSlot: slot, refTs: ref?.ts ?? null },
+    });
+    console.log(
+      `onSnapshotUploaded: camera trigger ${projectId} ch${channel} scores ${JSON.stringify(scores)}`
+    );
+    return;
+  }
+
+  const judge = judgeFor(project.judgeProvider, keys, project.judgeModel);
+  const { verdict, reason } = await judge.judge(jpeg, ctx);
   await timelineRef.update({
-    aiNote:
-      `observe (AI): ${verdict === "breach" ? "person" : "no person"} — ` +
-      `${cameraName ?? `camera ${channel}`} — ${reason}`,
+    aiNote: `observe (AI): ${verdict === "breach" ? "person" : "no person"} — ${camLabel} — ${reason}`,
   });
   console.log(`onSnapshotUploaded: camera trigger ${projectId} ch${channel} → ${verdict} (${reason})`);
+}
+
+/**
+ * A scheduled reference capture (judgeReference.ts). Scored with the
+ * Decisions judge; stored as the camera's reference for `slot` only if
+ * clearly empty. Touches nothing else.
+ */
+async function handleReferenceCapture(
+  deps: SnapshotUploadDeps,
+  project: Project,
+  slot: RefSlot,
+  objectName: string,
+  ts: number,
+  channel: number
+): Promise<void> {
+  const keys = await deps.judgeKeys();
+  if (!keys.gemini) {
+    console.log(`onSnapshotUploaded: reference ${project.id} ch${channel} skipped, no gemini key`);
+    return;
+  }
+  const jpeg = await deps.downloadJpeg(project.id, objectName);
+  const cameraName = project.cameraNames?.[String(channel)]?.trim() || undefined;
+  const scores = await new DecisionJudge(keys.gemini, project.judgeModel).observeScores(jpeg, {
+    sensorName: "Reference capture",
+    channel,
+    ...(cameraName ? { cameraName } : {}),
+    armed: true,
+    timeOfDay: slot,
+    prompt: project.judgePrompt ?? "",
+  });
+  const stored =
+    scores !== null &&
+    (await storeReferenceIfEmpty(deps.db, project.id, slot, channel, objectName, ts, scores.person));
+  console.log(
+    `onSnapshotUploaded: ${slot} reference ${project.id} ch${channel} ` +
+      `p=${scores?.person ?? "error"} ${stored ? "stored" : "rejected, previous kept"}`
+  );
 }
 
 /**

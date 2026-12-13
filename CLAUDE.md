@@ -411,8 +411,8 @@ also syncs the non-secret `pushoverConfigured` mirror that the status badge
 and `set:notifyKey` share, and it requires BOTH halves, since Pushover sends
 nothing with one.
 
-**Camera person trigger, observe-only (2026-12-08) — built, NOT deployed,
-NOT on hardware.** Plan + measurements:
+**Camera person trigger, observe-only (2026-12-08) — DEPLOYED, OTA
+installed `2026.12.08-2052-a6cdc28`, running nightly.** Plan + measurements:
 `docs/superpowers/plans/2026-12-08-camera-person-trigger.md`. The NVR pushes
 its OWN person detection over DVRIP (subscribe msg 1500, events msg 1504,
 keep-alive 1006), within 1s, with `Channel` = the same number OPSNAP takes.
@@ -427,6 +427,15 @@ and writes `aiNote: "observe (AI): person|no person — …"`. **Nothing alerts,
 nothing touches the siren** — a week of real nights decides what alerting
 should be. `Config.camTrigger` sits in the padding byte after `nvrHost`
 (measured): `sizeof(Config)` unchanged at 2664, no kMagic bump.
+
+⚠️ **Camera 1's lower lens sees the living room through the glass door**: in
+the first 5 nights every "person" was the family indoors. Since 2026-12-14
+each CAM frame also records two EXPERIMENTAL scores — outdoor-only, and
+outdoor given an empty **reference frame** (`judgeReference.ts`, captured by
+two `doSchedule` rows at 13:00/02:00, stored only if empty). Results and the
+test that motivated them: the plan doc. Sensor-triggered judging is
+deliberately untouched. `snapshotRetentionDays` is 60 for the evaluation;
+set it back to 14 afterwards.
 
 **Decisions API judge + hold fast-poll (2026-12-08) — DEPLOYED, OTA
 installed `2026.12.08-1459-64866a7` (verified `ok`).** `judgeProvider:

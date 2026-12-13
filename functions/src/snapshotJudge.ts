@@ -227,6 +227,57 @@ const DECISION_QUESTION = {
   },
 };
 
+/**
+ * EXPERIMENTAL, observe-only (camera person trigger). "A person OUTSIDE the
+ * house" rather than "any person": camera 1's lower lens looks through the
+ * living-room glass door, and in the first five observed nights (2026-12-08..12)
+ * every "person" it reported was the family indoors. Tested 2026-12-13 on the
+ * 55 frames then in Storage: indoor people fell from 0.49-0.90 to <= 0.21
+ * while people outdoors stayed 0.45-0.97. A stricter wording that also
+ * excluded "beyond the boundary wall" missed 3 of 4 night frames of someone
+ * AT the gate, so the gate and walls are named as inside on purpose.
+ */
+export const OUTDOOR_QUESTION = {
+  type: "noul",
+  instructions:
+    "Is a person (or any part of a human body) visible OUTSIDE the house in the current frame: " +
+    "in the garden, yard, paths, patio, driveway, at the gate or on the walls? The frame may " +
+    "contain two stacked views from the same camera. Ignore people who are INSIDE the house, " +
+    "seen through a window or glass door, and people shown on a TV screen.",
+  criteria: {
+    true_description: "A human or part of a human is visible outside the house in the current frame",
+    false_description:
+      "No human outside the house in the current frame: only people inside the house seen " +
+      "through windows or glass doors, a TV screen, empty scenery, lights, insects, lens " +
+      "glare, animals, vehicles or shadows",
+  },
+};
+
+/**
+ * OUTDOOR_QUESTION with an empty reference frame of the same camera shown
+ * first. Same test: the weakest real person (night, at the gate) rose from
+ * 0.49 to 0.68 while empty and indoor-only frames stayed <= 0.24. Caveat: the
+ * night reference there was minutes old, which flatters it.
+ */
+const OUTDOOR_REF_QUESTION = {
+  ...OUTDOOR_QUESTION,
+  instructions:
+    "Two frames from the same fixed camera. The FIRST is a reference of the scene with nobody " +
+    "in it, taken in similar light. The SECOND is the current frame. Judge only the CURRENT " +
+    "frame; use the reference to tell what normally belongs in the scene. " +
+    OUTDOOR_QUESTION.instructions,
+};
+
+/** Scores from DecisionJudge.observeScores(). */
+export interface ObserveScores {
+  /** p(any person visible) — the live judge's own question. */
+  person: number;
+  /** p(person outside the house), frame alone. */
+  outdoor: number;
+  /** p(person outside the house) given a reference frame; null without one. */
+  outdoorRef: number | null;
+}
+
 /** Context the LLM judges get from buildPrompt(), as Decisions input text. */
 export function buildDecisionContext(ctx: JudgeContext): string {
   return (
@@ -297,6 +348,69 @@ export class DecisionJudge implements SnapshotJudge {
       };
     } catch {
       return FAIL_SAFE;
+    }
+  }
+
+  /**
+   * Observe-only scoring for the camera person trigger: the live question,
+   * the outdoor-only question, and (given a reference) the outdoor question
+   * with the reference shown first. Two concurrent calls, since the reference
+   * changes the input. Null when the main call fails; outdoorRef is null when
+   * there is no reference or only the reference call fails.
+   */
+  async observeScores(
+    jpeg: Buffer,
+    ctx: JudgeContext,
+    reference?: Buffer | null
+  ): Promise<ObserveScores | null> {
+    const context = { type: "text", text: buildDecisionContext(ctx) };
+    const image = (b: Buffer) => ({
+      type: "image", data: b.toString("base64"), mime_type: "image/jpeg", resolution: "low",
+    });
+    const [main, withRef] = await Promise.all([
+      this.ask([context, image(jpeg)], { person: DECISION_QUESTION, outdoor: OUTDOOR_QUESTION }),
+      reference
+        ? this.ask(
+            [
+              context,
+              { type: "text", text: "Reference frame (empty scene):" },
+              image(reference),
+              { type: "text", text: "Current frame:" },
+              image(jpeg),
+            ],
+            { outdoor: OUTDOOR_REF_QUESTION }
+          )
+        : Promise.resolve(null),
+    ]);
+    if (main?.person === undefined || main.outdoor === undefined) return null;
+    return { person: main.person, outdoor: main.outdoor, outdoorRef: withRef?.outdoor ?? null };
+  }
+
+  /** One Decisions call; the numeric answer per question key, or null on any failure. */
+  private async ask(
+    input: unknown[],
+    questions: Record<string, unknown>
+  ): Promise<Record<string, number> | null> {
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": this.apiKey },
+        body: JSON.stringify({ model: this.model, input, questions }),
+      });
+      if (!res.ok) {
+        console.error(`DecisionJudge: HTTP ${res.status} from ${this.model}`);
+        return null;
+      }
+      const body = (await res.json()) as { answers?: Record<string, { noul?: unknown }> };
+      const out: Record<string, number> = {};
+      for (const key of Object.keys(questions)) {
+        const p = body.answers?.[key]?.noul;
+        if (typeof p !== "number" || !Number.isFinite(p)) return null;
+        out[key] = p;
+      }
+      return out;
+    } catch {
+      return null;
     }
   }
 }
